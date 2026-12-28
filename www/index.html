@@ -6114,6 +6114,26 @@ window.addEventListener('pageshow', e => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && reportDirty) queueReportRefresh(); });
 
+// Custom settings carry no formatter, so fields that need one are matched by label.
+function customChoices(s) {
+  if (s.source !== 'custom' || s.type !== 'numeric') return null;
+  if (s.label === 'Warm-up Timer') {
+    // Raw 48 is Off; 0..47 is 12:00..23:45 and 49..96 is 00:00..11:45.
+    const choices = [[48, 'Off']];
+    for (let slot = 0; slot < 96; slot++) {
+      const time = String(Math.floor(slot / 4)).padStart(2, '0') + ':' + String(slot % 4 * 15).padStart(2, '0');
+      choices.push([slot < 48 ? slot + 49 : slot - 48, time]);
+    }
+    return choices;
+  }
+  if (s.label === 'Start PS') {
+    const choices = [[0, 'Off']];
+    for (let raw = 10; raw <= 510; raw += 10) choices.push([raw, ((raw - 10) / 50).toFixed(1)]);
+    return choices;
+  }
+  return null;
+}
+
 function renderField(s) {
   const div = document.createElement('div');
   div.className = 'row';
@@ -6133,6 +6153,7 @@ function renderField(s) {
   value.className = 'clinical-value';
   div.appendChild(value);
   const options = s.options || [];
+  const choices = customChoices(s);
   const readonly = s.editable === false && !(s.cmd === 'MOP' && !options.length);
   const output = readonly ? value.appendChild(document.createElement('output')) : null;
   let description = tag.id;
@@ -6146,7 +6167,7 @@ function renderField(s) {
   if (output) {
     output.id = label.htmlFor;
     output.setAttribute('aria-describedby', description);
-    output.textContent = s.value < 0 ? '--' : (s.display ?? String(s.value));
+    output.textContent = s.value < 0 ? '--' : (choices?.find(c => c[0] === s.value)?.[1] ?? s.display ?? String(s.value));
     if (s.type === 'enum') {
       const option = options.find((o, i) => (typeof o === 'object' ? o.value : i) === s.value);
       if (option !== undefined) {
@@ -6177,6 +6198,18 @@ function renderField(s) {
     select.value = String(s.value);
     select.dataset.orig = select.value;
     select.disabled = s.editable === false || options.length === 0;
+    value.appendChild(select);
+  } else if (choices) {
+    const select = document.createElement('select');
+    select.id = label.htmlFor;
+    select.setAttribute('aria-describedby', description);
+    select.dataset.cmd = s.cmd;
+    for (const [raw, text] of choices) select.add(new Option(text, raw));
+    // Keep a value outside the list visible instead of showing another choice.
+    if (s.value >= 0 && !choices.some(c => c[0] === s.value))
+      select.add(new Option(String(s.display ?? s.value), s.value));
+    select.value = String(s.value);
+    select.dataset.orig = select.value;
     value.appendChild(select);
   } else {
     const input = document.createElement('input');
@@ -6607,6 +6640,7 @@ async function saveSettings() {
         }
       }
       if (s.type === 'enum') { if (parseInt(newVal) !== parseInt(s.value)) changes[s.cmd] = newVal; }
+      else if (customChoices(s)) { if (Number(newVal) !== Number(s.value)) changes[s.cmd] = newVal; }
       else if (s.type === 'numeric') {
         const display = parseFloat(newVal);
         let raw = Math.round(display);
