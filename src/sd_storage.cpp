@@ -1,6 +1,7 @@
 #include "sd_storage.h"
 #include "task_coordination.h"
 #include "oxi_export_path.h"
+#include "export_destination.h"
 #if AB_STORAGE_HAS_SDCARD
 #include "fatfs_cursor.h"
 #endif
@@ -89,18 +90,20 @@ bool paths_overlap(const char *left, const char *right) {
 uint32_t file_scope_mask(const char *path) {
     constexpr uint32_t all = (1u << unsigned(FileScope::Count)) - 1;
     if (!path || path[0] != '/') return all;
-    constexpr uint32_t catalog = 1u << unsigned(FileScope::Catalog);
     constexpr uint32_t recording = 1u << unsigned(FileScope::Recording);
     constexpr uint32_t reports = 1u << unsigned(FileScope::Reports);
     constexpr uint32_t exports = 1u << unsigned(FileScope::Export);
-    constexpr uint32_t receipts = exports | (1u << unsigned(FileScope::Receipts));
+    // A card-wide file can change without altering any session's receipt.
+    constexpr uint32_t rows = exports | (1u << unsigned(FileScope::ExportRows));
+    constexpr uint32_t catalog = rows | (1u << unsigned(FileScope::Catalog));
+    constexpr uint32_t receipts = rows | (1u << unsigned(FileScope::Receipts));
     constexpr uint32_t firmware = 1u << unsigned(FileScope::Firmware);
     constexpr uint32_t sessions = 1u << unsigned(FileScope::SessionFiles);
-    constexpr uint32_t str = 1u << unsigned(FileScope::Str);
-    constexpr uint32_t sources = recording | reports | exports;
-    constexpr uint32_t identification = sources | (1u << unsigned(FileScope::Identification));
+    constexpr uint32_t str = exports | (1u << unsigned(FileScope::Str));
+    constexpr uint32_t sources = recording | reports;
+    constexpr uint32_t identification = recording | exports | (1u << unsigned(FileScope::Identification));
     static constexpr struct { const char *path; uint32_t scopes; } roots[] = {
-        {"/DATALOG", sources | sessions},
+        {"/DATALOG", sources | rows | sessions},
         {"/STR.edf", sources | str}, {"/STR.edf.part", sources | str},
         {"/STR.edf.bak", sources | str},
         {"/Identification.tgt", identification}, {"/Identification.crc", identification},
@@ -146,8 +149,7 @@ uint32_t file_scope_mask(const char *path) {
             mask |= 1u << unsigned(FileScope::LiveOximetry);
     }
     // Receipt directories are account-specific; the roots above cover ancestors.
-    if (!strncasecmp(path, "/airbridge/smb_", 15) ||
-        !strncasecmp(path, "/airbridge/shq_", 15)) mask |= receipts;
+    if (!strncasecmp(path, "/airbridge/", 11) && ExportSync::account_key(path + 11)) mask |= receipts;
     return mask;
 }
 }  // namespace
@@ -592,9 +594,16 @@ uint32_t retain_file(OpenFile &slot, const fs::File &file, uint32_t owner) {
     return slot.id;
 }
 
+ExclusiveBlock local_block() {
+    if (__atomic_load_n(&media_lost, __ATOMIC_ACQUIRE)) return ExclusiveBlock::Unmounted;
+    return __atomic_load_n(&status.mode, __ATOMIC_ACQUIRE) == Mode::Local
+        ? ExclusiveBlock::None : ExclusiveBlock::Usb;
+}
+
 ExclusiveBlock background_block(bool recording_active, FileScope writes = FileScope::Count) {
-    if (!local_access_allowed() && !(writes == FileScope::Receipts && receipt_handoff()))
-        return ExclusiveBlock::Usb;
+    const auto block = local_block();
+    if (block != ExclusiveBlock::None &&
+        !(block == ExclusiveBlock::Usb && writes == FileScope::Receipts && receipt_handoff())) return block;
     if (!mounted()) return ExclusiveBlock::Unmounted;
     if (recording_active || __atomic_load_n(&recorder_waiting, __ATOMIC_ACQUIRE))
         return ExclusiveBlock::Recording;
@@ -1747,9 +1756,10 @@ void advance_usb() {
 
 bool local_access_allowed() {
 #if AB_STORAGE_HAS_SDCARD
-    if (__atomic_load_n(&media_lost, __ATOMIC_ACQUIRE)) return false;
-#endif
+    return local_block() == ExclusiveBlock::None;
+#else
     return __atomic_load_n(&status.mode, __ATOMIC_ACQUIRE) == Mode::Local;
+#endif
 }
 
 ExclusiveBlock exclusive_block() {
@@ -2734,7 +2744,7 @@ bool Reader::open(const Session &session, const char *path, bool directory, bool
             }
             slot->directory = cursor;
             handle_ = retain_file(*slot, {}, session.generation_);
-            size_ = modified_ = 0;
+            size_ = modified_ = fat_stamp_ = 0;
             return true;
         }
         char native[258];
@@ -2748,10 +2758,11 @@ bool Reader::open(const Session &session, const char *path, bool directory, bool
             delete input;
             return false;
         }
-        modified_ = 0;
+        modified_ = fat_stamp_ = 0;
         if (read_modified) {
             FILINFO info{};
             if (f_stat(native, &info) != FR_OK) { f_close(input); delete input; return false; }
+            fat_stamp_ = uint32_t(info.fdate) << 16 | info.ftime;
             modified_ = fat_modified(info.fdate, info.ftime);
         }
         size_ = f_size(input);

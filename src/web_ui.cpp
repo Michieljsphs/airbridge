@@ -269,6 +269,22 @@ static void handleRoot(AsyncWebServerRequest *request) {
     request->send(response);
 }
 
+static void handleUiAsset(AsyncWebServerRequest *request) {
+    if (request->isHTTP() && request->method() == HTTP_GET) {
+        for (const auto &asset : UI_ASSETS) {
+            if (request->url() != asset.url) continue;
+            if (!checkAuth(request)) return;
+
+            auto *response = request->beginResponse(200, asset.mediaType, asset.data, asset.size);
+            response->addHeader("Content-Encoding", "gzip");
+            response->addHeader("Cache-Control", asset.immutable
+                ? "private, max-age=31536000, immutable" : "private, max-age=86400");
+            request->send(response);
+            return;
+        }
+    }
+    request->send(404, "text/plain", "Not found");
+}
 
 struct FixedJson {
     char *buf;
@@ -451,10 +467,13 @@ static void appendWifiAddresses(Output &json, uint32_t sta, uint32_t ap) {
 template<class Output>
 static void appendStatusGroup(Output &json, const DeviceStatus::Therapy &status,
                               bool http_details = false) {
+    using AirSenseState::WarmupAction;
     jsonAddString(json, "system", system_state_name(status.sys));
     jsonAddInt(json, "rop", status.rop);
     jsonAddInt(json, "mhr", status.mhr);
     jsonAddString(json, "mode", status.mode);
+    jsonAddString(json, "warmup_action", status.warmup_action == WarmupAction::Start ? "start" :
+                                         status.warmup_action == WarmupAction::Stop ? "stop" : "disabled");
 }
 
 template<class Output>
@@ -518,20 +537,28 @@ static void appendStatusGroup(Output &json, const DeviceStatus::Storage &status,
         jsonAddString(json, "edf_identification", status.edf_identification ? "ready" : "missing");
         jsonAddInt(json, "edf_catalog_entries", status.edf_catalog_entries);
         jsonAddInt(json, "edf_catalog_generation", status.edf_catalog_generation);
-        jsonAddString(json, "smb_sync", status.smb_sync);
-        jsonAddInt(json, "smb_files_uploaded", status.smb_files_uploaded);
-        jsonAddInt(json, "smb_files_skipped", status.smb_files_skipped);
-        jsonAddString(json, "smb_error", status.smb_error);
-        jsonAddString(json, "sleephq_sync", status.sleephq_sync);
-        jsonAddInt(json, "sleephq_files_uploaded", status.sleephq_files_uploaded);
-        jsonAddInt(json, "sleephq_files_skipped", status.sleephq_files_skipped);
-        jsonAddInt(json, "sleephq_import_id", status.sleephq_import_id);
-        jsonAddString(json, "sleephq_import_status", status.sleephq_import_status);
-        jsonAddString(json, "sleephq_error", status.sleephq_error);
 #else
         jsonAddString(json, "edf", "unsupported");
-        jsonAddString(json, "smb_sync", "unsupported");
-        jsonAddString(json, "sleephq_sync", "unsupported");
+#endif
+        for (const auto &key : ExportSync::destination_keys) {
+            String prefix = key.name;
+            prefix.toLowerCase();
+#if AB_STORAGE_HAS_SDCARD
+            const auto &target = status.exports[unsigned(key.id)];
+            const char *sync = target.sync;
+#else
+            const char *sync = "unsupported";
+#endif
+            jsonAddString(json, (prefix + "_sync").c_str(), sync);
+#if AB_STORAGE_HAS_SDCARD
+            jsonAddInt(json, (prefix + "_files_uploaded").c_str(), target.files_uploaded);
+            jsonAddInt(json, (prefix + "_files_skipped").c_str(), target.files_skipped);
+            jsonAddString(json, (prefix + "_error").c_str(), target.error);
+#endif
+        }
+#if AB_STORAGE_HAS_SDCARD
+        jsonAddInt(json, "sleephq_import_id", status.sleephq_import_id);
+        jsonAddString(json, "sleephq_import_status", status.sleephq_import_status);
 #endif
     }
 }
@@ -576,6 +603,7 @@ static void appendStatusGroup(Output &json, const DeviceStatus::Report &status,
     char archive_id[21];
     snprintf(archive_id, sizeof(archive_id), "%llu", (unsigned long long)status.report_archive_id);
     jsonAddString(json, "report_archive_id", archive_id);
+    jsonAddUInt32(json, "report_boot_id", jobs.boot_id);
     jsonAddUInt32(json, "report_last_job", jobs.last_admitted);
     jsonAddUInt32(json, "report_retry_revision", jobs.retry_revision);
     const struct { const char *key; uint32_t slots; } groups[] = {
@@ -702,8 +730,8 @@ static size_t buildStatusJson(char *out, size_t cap) {
 
 static const uint32_t STATUS_CACHE_TTL_MS = 500;
 // Includes bounded owner strings at the WebUI escape worst case (two bytes)
-// and uint32 owner revisions/SPI diagnostics.
-static const size_t STATUS_JSON_MAX = AB_STORAGE_HAS_SDCARD ? 6400 : 4096;
+// and five export errors, uint32 owner revisions and SPI diagnostics.
+static const size_t STATUS_JSON_MAX = AB_STORAGE_HAS_SDCARD ? 6784 : 4096;
 static String status_cache;
 static uint32_t status_cache_built_at = 0;
 static uint32_t status_cache_config_revision = 0;
@@ -1176,6 +1204,21 @@ static void sendReportResult(AsyncWebServerRequest *request, SleepReport::Source
     }
 }
 
+static int reportAdmissionCode(const char *error) {
+    return error && (!strcmp(error, "stale_revision") || !strcmp(error, "not_idle")) ? 409 : 503;
+}
+
+static String reportErrorBody(const char *error) {
+    String body = "{";
+    jsonAddString(body, "error", error ? error : "report_busy", false);
+    body += '}';
+    return body;
+}
+
+#if AB_STORAGE_HAS_SDCARD
+static void handleReportWindow(AsyncWebServerRequest *request, const EdfReport::Request &local);
+#endif
+
 static void handleReport(AsyncWebServerRequest *request) {
     if (!checkAuth(request)) return;
     auto invalid = [&]() {
@@ -1273,7 +1316,7 @@ static void handleReport(AsyncWebServerRequest *request) {
         if (local.action != EdfReport::Action::Window || !request->hasParam("from_ms") ||
             !reportNumber(request, "from_ms", 9007199254740991ull, local.from_ms) ||
             !reportNumber(request, "to_ms", 9007199254740991ull, local.to_ms) ||
-            !reportNumber(request, "channels", UINT16_MAX, channels)) { invalid(); return; }
+            !reportNumber(request, "channels", EdfReport::WINDOW_CHANNELS, channels)) { invalid(); return; }
         local.channels = channels;
     }
     if (scoped || request->hasParam("archive") || request->hasParam("part")) {
@@ -1314,15 +1357,13 @@ static void handleReport(AsyncWebServerRequest *request) {
         return;
     }
     if (!EdfReport::valid(local)) { invalid(); return; }
+#if AB_STORAGE_HAS_SDCARD
+    if (local.action == EdfReport::Action::Window) return handleReportWindow(request, local);
+#endif
     uint32_t id = 0;
     const char *error = nullptr;
     if (!SleepReport::submit(local, id, &error)) {
-        String body = "{";
-        jsonAddString(body, "error", error ? error : "report_busy", false);
-        body += '}';
-        const int code = error && (!strcmp(error, "stale_revision") || !strcmp(error, "not_idle"))
-            ? 409 : 503;
-        request->send(code, "application/json", body);
+        request->send(reportAdmissionCode(error), "application/json", reportErrorBody(error));
         return;
     }
     sendReportResult(request, source, id);
@@ -1398,7 +1439,7 @@ static void handlePostConfig(AsyncWebServerRequest *request) {
 static void appendExportStatus(String &json, const ExportSync::Destination &target,
                                bool full, uint8_t fields) {
     using namespace ExportSync;
-    const auto &status = target.status;
+    const auto &status = target.status();
     json += '{';
     jsonAddString(json, "state", ExportSync::state_name(status.state), false);
     if (full) {
@@ -1417,7 +1458,7 @@ static void appendExportStatus(String &json, const ExportSync::Destination &targ
         jsonAddString(json, "name", target.name);
         if (target.has_endpoint) jsonAddString(json, "endpoint", target.endpoint.c_str());
         else if (full) jsonAddString(json, "endpoint", target.name);
-        if (target.has_imports) {
+        if (target.has_team) {
             jsonAddString(json, "team_id", target.team.c_str());
             jsonAddString(json, "device_id", target.device.c_str());
         }
@@ -1428,6 +1469,9 @@ static void appendExportStatus(String &json, const ExportSync::Destination &targ
     }
     if (fields & EXPORT_RUN) {
         jsonAddBool(json, "has_files", status.has_files);
+        jsonAddBool(json, "retry_pending", status.retry_pending);
+        jsonAddUInt32(json, "retry_at_epoch", status.retry_at_epoch);
+        jsonAddString(json, "retry_reason", status.retry_reason);
         jsonAddUInt32(json, "files_uploaded", status.files_uploaded);
         jsonAddUInt32(json, "files_skipped", status.files_skipped);
         jsonAddUInt32(json, "last_sync_epoch", status.last_sync_epoch);
@@ -1448,12 +1492,13 @@ static void appendExportStatus(String &json, const ExportSync::Destination &targ
         jsonAddUInt32(json, "finished_epoch", last.finished_epoch);
         jsonAddUInt32(json, "files_uploaded", last.files_uploaded);
         jsonAddUInt32(json, "files_skipped", last.files_skipped);
-        jsonAddUInt32(json, "files_attached", last.files_attached);
+        if (target.import_fields.last_attachments()) jsonAddUInt32(json, "files_attached", last.files_attached);
         char bytes[48];
         snprintf(bytes, sizeof(bytes), ",\"bytes_uploaded\":%llu",
                  static_cast<unsigned long long>(last.bytes_uploaded));
         json += bytes;
-        jsonAddUInt32(json, "import_id", last.import_id);
+        if (target.import_fields.uuid) jsonAddString(json, "import_id", last.import_uuid);
+        else jsonAddUInt32(json, "import_id", last.import_id);
         jsonAddString(json, "import_status", last.import_status);
         jsonAddString(json, "error", last.error);
         json += '}';
@@ -1461,6 +1506,15 @@ static void appendExportStatus(String &json, const ExportSync::Destination &targ
     if (fields & EXPORT_CHECK) {
         jsonAddString(json, "check_state", ExportSync::check_state_name(status.check.state));
         jsonAddString(json, "check_error", status.check.error);
+    }
+    if ((fields & EXPORT_TEST) && target.test) {
+        const auto &test = *target.test;
+        json += ",\"test\":{";
+        jsonAddUInt32(json, "id", test.id, false);
+        jsonAddString(json, "state", ExportSync::check_state_name(test.state));
+        jsonAddString(json, "error", test.error);
+        if (test.team_id) jsonAddUInt32(json, "team_id", test.team_id);
+        json += '}';
     }
     if (fields & EXPORT_BACKLOG) {
         jsonAddString(json, "backlog_state", target.backlog_state);
@@ -1470,7 +1524,7 @@ static void appendExportStatus(String &json, const ExportSync::Destination &targ
         jsonAddString(json, "backlog_error", status.backlog.error);
     }
     if ((fields & EXPORT_RUN) && target.has_imports) {
-        const auto &imports = target.imports;
+        const auto &imports = target.imports();
         jsonAddUInt32(json, "failed_days", imports.failed_days);
         jsonAddString(json, "first_failed_day", imports.first_failed_day);
         jsonAddUInt32(json, "invalid_journals", imports.invalid_journals);
@@ -1478,11 +1532,20 @@ static void appendExportStatus(String &json, const ExportSync::Destination &targ
         jsonAddUInt32(json, "failed_oximetry_files", imports.failed_oximetry_files);
         jsonAddString(json, "first_failed_oximetry_day", imports.first_failed_oximetry_day);
         jsonAddString(json, "warning", imports.warning());
-        jsonAddUInt32(json, "files_attached", imports.files_attached);
-        jsonAddUInt32(json, "import_id", imports.import_id);
+        const auto &columns = target.import_fields;
+        if (columns.uuid) jsonAddString(json, "import_id", imports.import_uuid);
+        else jsonAddUInt32(json, "import_id", imports.import_id);
+        if (columns.current_attachments()) jsonAddUInt32(json, "files_attached", imports.files_attached);
+        if (columns.refusals) {
+            jsonAddString(json, "failed_reason", imports.failed_reason);
+            jsonAddUInt32(json, "failed_root_files", imports.failed_root_files);
+            jsonAddString(json, "first_failed_root", imports.first_failed_root);
+            jsonAddString(json, "failed_root_reason", imports.failed_root_reason);
+            jsonAddString(json, "failed_oximetry_reason", imports.failed_oximetry_reason);
+        }
+        if (columns.premium)
+            jsonAddBool(json, "oximetry_requires_premium", imports.oximetry_requires_premium);
         jsonAddString(json, "import_status", imports.import_status);
-        jsonAddBool(json, "retry_pending", imports.retry_pending);
-        jsonAddUInt32(json, "retry_at_epoch", imports.retry_at_epoch);
     }
 }
 
@@ -1515,9 +1578,14 @@ static String exportsJson(const ExportSync::Snapshot &snapshot, bool full,
 
 static String buildExportsJson(bool full = true) {
 #if AB_STORAGE_HAS_SDCARD
-    ExportSync::Snapshot snapshot;
-    snapshot.capture();
-    return exportsJson(snapshot, full);
+    using ExportSync::Snapshot;
+    void *memory = aircannect::Memory::alloc_large(sizeof(Snapshot), sizeof(Snapshot) <= 4096);
+    if (!memory) return {};
+    auto *snapshot = new (memory) Snapshot;
+    auto json = snapshot->capture() ? exportsJson(*snapshot, full) : String{};
+    snapshot->~Snapshot();
+    aircannect::Memory::free(memory);
+    return json;
 #else
     return "{\"supported\":false}";
 #endif
@@ -1542,20 +1610,32 @@ static void handleExportStatus(AsyncWebServerRequest *request) {
     } else
 #endif
         json = buildExportsJson();
+    if (!json.length()) {
+        request->send(503, "application/json", "{\"error\":\"out_of_memory\"}");
+        return;
+    }
     auto *response = request->beginResponse(200, "application/json", json);
     response->addHeader("Cache-Control", "no-store");
     request->send(response);
 }
 
 #if AB_STORAGE_HAS_SDCARD
-static void publishExports() {
+static void publishExports(bool connected = true) {
     static ExportSync::Publication *last = nullptr;
+    if (!connected) {
+        if (last) {
+            last->~Publication();
+            aircannect::Memory::free(last);
+            last = nullptr;
+        }
+        return;
+    }
     if (!last) {
         void *memory = aircannect::Memory::alloc_large(sizeof(ExportSync::Publication));
         if (!memory) return;
         last = new (memory) ExportSync::Publication;
     }
-    last->refresh();
+    if (!last->refresh()) return;
     publishState(EventTopic::Exports, last->revision, "exports", [&](bool full) {
         return exportsJson(last->snapshot, false, full ? nullptr : &last->fields);
     });
@@ -1565,22 +1645,43 @@ static void publishExports() {
 static void handleExportRequest(AsyncWebServerRequest *request, ExportSync::Engine engine) {
     if (!checkAuth(request)) return;
     const String action = request->hasParam("action") ? request->getParam("action")->value() : "sync";
-    if (action != "sync" && action != "check") {
+    const char *error = nullptr;
+    uint32_t test_id = 0;
+    if (action == "sync" || action == "check") {
+        ExportSync::request_manual(engine,
+            action == "check" ? ExportSync::Action::Check : ExportSync::Action::Sync,
+            nullptr, nullptr, &error);
+#if AB_STORAGE_HAS_SDCARD
+    } else if (action == "test") {
+        String body;
+        if (!getBody(request, body)) return;
+        auto settings = ExportSync::prepare_test(engine);
+        if (!settings) {
+            request->send(503, "application/json", "{\"ok\":false,\"error\":\"allocation_failed\"}");
+            return;
+        }
+        struct Fields { Config::SectionDraft &settings; bool valid = true; } fields{*settings};
+        if (!json_foreach_kv(body, [](const char *key, const char *value, void *ctx) {
+            auto &fields = *static_cast<Fields *>(ctx);
+            fields.valid = fields.valid && fields.settings.set_value(key, value);
+        }, &fields) || !fields.valid) {
+            request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid_test_settings\"}");
+            return;
+        }
+        test_id = ExportSync::request_test(engine, std::move(settings), error);
+#endif
+    } else {
         request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid_action\"}");
         return;
     }
-    const char *error = nullptr;
-    const bool queued = ExportSync::request_manual(engine,
-        action == "check" ? ExportSync::Action::Check : ExportSync::Action::Sync,
-        nullptr, nullptr, &error);
-    if (queued) {
-        request->send(202, "application/json", "{\"ok\":true,\"state\":\"pending\"}");
-    } else {
-        String response = "{\"ok\":false";
-        jsonAddString(response, "error", error);
-        response += '}';
-        request->send(409, "application/json", response);
-    }
+
+    String response = "{";
+    jsonAddBool(response, "ok", !error, false);
+    if (error) jsonAddString(response, "error", error);
+    else jsonAddString(response, "state", "pending");
+    if (test_id) jsonAddUInt32(response, "id", test_id);
+    response += '}';
+    request->send(error ? 409 : 202, "application/json", response);
 }
 
 
@@ -2096,7 +2197,7 @@ static void queueWebCommand(AsyncWebServerRequest *request, const String &cmd) {
             return;
         }
         slot->transaction = transaction;
-        slot->refresh_therapy = cmd.startsWith("P S #ROP ");
+        slot->refresh_therapy = cmd.startsWith("P S #ROP ") || cmd.startsWith("P S #WUP ");
     }
     xSemaphoreGive(command_mutex);
     if (!transaction)
@@ -2801,14 +2902,15 @@ class StorageResponse : public AsyncAbstractResponse {
 public:
     StorageResponse(const std::shared_ptr<AsyncDeferredResponse::State> &deferred,
                     std::shared_ptr<StorageBrowser::Transfer> transfer,
-                    StorageBrowser::Kind kind, uint64_t size, int code = 200) : transfer_(std::move(transfer)) {
+                    StorageBrowser::Kind kind, uint64_t size, int code = 200, bool stream = false)
+        : transfer_(std::move(transfer)) {
         deferred->set_ack_idle_timeout(60000);
         transfer_->set_reader(deferred);
         _code = code;
         _contentType = kind == StorageBrowser::Kind::List ? "application/json" :
             kind == StorageBrowser::Kind::Archive ? "application/zip" : "application/octet-stream";
         _contentLength = size;
-        _chunked = kind == StorageBrowser::Kind::Archive;
+        _chunked = stream || kind == StorageBrowser::Kind::Archive;
         _sendContentLength = !_chunked;
     }
     ~StorageResponse() override { transfer_->cancel(); }
@@ -2820,6 +2922,30 @@ public:
 private:
     std::shared_ptr<StorageBrowser::Transfer> transfer_;
 };
+
+static void handleReportWindow(AsyncWebServerRequest *request, const EdfReport::Request &local) {
+    auto deferred = deferResponse(request);
+    if (!deferred) return;
+    std::weak_ptr<StorageBrowser::Transfer> active;
+    auto ready = [deferred](int code, const char *error, std::shared_ptr<StorageBrowser::Transfer> transfer,
+                            uint64_t size) {
+        std::unique_ptr<AsyncWebServerResponse> response;
+        if (transfer) {
+            response.reset(new(std::nothrow) StorageResponse(
+                deferred, transfer, StorageBrowser::Kind::Immutable, size, code, !size));
+            if (!response) transfer->cancel();
+        } else response.reset(new(std::nothrow) AsyncBasicResponse(code, "application/json", reportErrorBody(error)));
+        deferred->publish(std::move(response));
+    };
+    const char *error = nullptr;
+    if (!EdfReport::open_window(local, ready, active, &error)) {
+        ready(reportAdmissionCode(error), error, nullptr, 0);
+        return;
+    }
+    request->onDisconnect([active]() {
+        if (auto transfer = active.lock()) transfer->cancel();
+    });
+}
 
 static bool reportRanges(const String &text, StorageBrowser::Request &out) {
     if (!text.startsWith("bytes=")) return false;
@@ -3062,15 +3188,8 @@ void WebUI::init(uint16_t port) {
 
     http->on("/", HTTP_GET, handleRoot);
     http->on("/wizard", HTTP_GET, handleRoot);
-    for (const auto &asset : UI_THEME_ASSETS) {
-        http->on(AsyncURIMatcher::exact(asset.url), HTTP_GET, [asset](AsyncWebServerRequest *request) {
-            if (!checkAuth(request)) return;
-            auto *response = request->beginResponse(200, "text/css; charset=utf-8", asset.data, asset.size);
-            response->addHeader("Content-Encoding", "gzip");
-            response->addHeader("Cache-Control", "private, max-age=31536000, immutable");
-            request->send(response);
-        });
-    }
+    // Keep asset paths in flash instead of allocating a request handler per file.
+    http->onNotFound(handleUiAsset);
     http->on("/api/onboarding", HTTP_POST, handleOnboardingComplete, NULL, handleJsonBody);
     http->on("/api/status", HTTP_GET, handleStatus);
     http->on(AsyncURIMatcher::exact("/api/crash"), HTTP_GET, handleCrashStatus);
@@ -3084,7 +3203,9 @@ void WebUI::init(uint16_t port) {
         const auto engine = static_cast<ExportSync::Engine>(i);
         String route = String("/api/export/") + ExportSync::engine_name(engine);
         route.toLowerCase();
-        http->on(route.c_str(), HTTP_POST, [engine](AsyncWebServerRequest *r) { handleExportRequest(r, engine); });
+        http->on(route.c_str(), HTTP_POST, [engine](AsyncWebServerRequest *r) {
+            handleExportRequest(r, engine);
+        }, NULL, handleJsonBody);
     }
 #if AB_STORAGE_HAS_SDCARD
     http->on("/api/storage/usb", HTTP_POST, handleStorageUsb);
@@ -3167,7 +3288,8 @@ void WebUI::init(uint16_t port) {
 
 static uint16_t statusChanges(const DeviceStatus::Therapy &a,
                              const DeviceStatus::Therapy &b) {
-    if (a.rop != b.rop || a.sys != b.sys || a.mhr != b.mhr || a.mop != b.mop || strcmp(a.mode, b.mode)) return STATUS_THERAPY;
+    if (a.rop != b.rop || a.sys != b.sys || a.mhr != b.mhr || a.mop != b.mop ||
+        a.warmup_action != b.warmup_action || strcmp(a.mode, b.mode)) return STATUS_THERAPY;
     return 0;
 }
 
@@ -3322,7 +3444,12 @@ static void publishStatus() {
 
 void WebUI::handle() {
     serviceWebCommands();
-    if (!events || events->count() == 0) return;
+    if (!events || events->count() == 0) {
+#if AB_STORAGE_HAS_SDCARD
+        publishExports(false);
+#endif
+        return;
+    }
     static uint32_t last_check = 0;
     uint32_t now = millis();
     if (uint32_t(now - last_check) < 100) return;

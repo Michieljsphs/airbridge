@@ -6,6 +6,7 @@ namespace StorageBanks { struct FileIo; }
 #include <type_traits>
 #include "memory_manager.h"
 #include <Arduino.h>
+#include <FS.h>
 
 // Fixed-name monthly banks. Logical keys and payload codecs belong to callers;
 // tombstones prevent interrupted legacy imports from resurrecting removed work.
@@ -230,6 +231,10 @@ struct Table {
             if (!access.valid()) return State::Failed;
             if (result == State::Failed || result == State::Invalid) return result;
         }
+        return select_scanned(access, prefix, work);
+    }
+    static State select_scanned(const typename Io::Session &access, const char *prefix, Work &work) {
+        auto &e = work.engine;
         const int slot = StorageBanks::chosen_bank(e.banks);
         if (e.banks[0].state == State::Failed || e.banks[1].state == State::Failed) return State::Failed;
         if (slot < 0) {
@@ -383,6 +388,9 @@ struct Table {
         }
         auto &e = work.engine;
         e.append = append; e.append_count = count;
+        // SessionIo has a separate writer. FileIo borrows the reader slot.
+        constexpr bool retain = std::is_same_v<Io, StorageBanks::SessionIo>;
+        typename Engine::Output output;
         for (;;) {
             if (checkpoint && !checkpoint(owner)) {
                 verification.clear();
@@ -392,13 +400,13 @@ struct Table {
             const auto walk = e.walk_phase;
             const auto offset = e.offset;
             const auto pending = e.pending_input;
-            if (e.template step<std::is_same<Io, StorageBanks::SessionIo>::value>(
-                       access, prefix, keep, context, work.bytes, work.reader,
-                       sizeof(work.bytes), nullptr, added)) {
+            if (e.template step<retain>(access, prefix, keep, context, work.bytes, work.reader,
+                                       sizeof(work.bytes), nullptr, added, output)) {
                 const bool valid = access.valid();
                 if (!valid) verification.clear();
                 return valid;
             }
+            if constexpr (!retain) output.close();
             if (phase == e.phase && walk == e.walk_phase && offset == e.offset &&
                 pending == e.pending_input) {
                 work.reader.reader.close();

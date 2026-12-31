@@ -9,10 +9,12 @@
 #include <Arduino.h>
 #include <FS.h>
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <new>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace OxiArchive {
 using namespace SdStorage;
@@ -118,16 +120,6 @@ template<class T> void sort_names(Items<T> &items) {
         });
 }
 
-struct FileMeta { char text[41]{}; uint16_t fdate, ftime; uint32_t size; };
-template<class Accept> bool file_metadata(const std::string &dir, Items<FileMeta> &files, Accept accept,
-                                         bool *capacity_failed) {
-    Turn sd;
-    return sd.acquire() && entries(sd, dir, [&](const Reader::Entry &e) {
-        if (e.directory || e.size > UINT32_MAX || !accept(std::string_view(e.name))) return true;
-        FileMeta f{{}, e.fdate, e.ftime, uint32_t(e.size)};
-        return strlcpy(f.text, e.name, sizeof(f.text)) < sizeof(f.text) && files.push(f, capacity_failed);
-    });
-}
 inline void sort_sources(Items<Name> &sources, bool path_tree_order) {
     if (!path_tree_order) sort_names(sources);
     else if (sources.count > 1) std::sort(sources.p, sources.p + sources.count,
@@ -148,6 +140,18 @@ bool entries(const Session &sd, const std::string &path, Visit visit) {
     }
     return false;
 }
+
+struct FileMeta { char text[41]{}; uint16_t fdate, ftime; uint32_t size; };
+template<class Accept, class Store>
+bool file_metadata(const std::string &dir, Accept accept, Store store) {
+    Turn sd;
+    return sd.acquire() && entries(sd, dir, [&](const Reader::Entry &e) {
+        if (e.directory || e.size > UINT32_MAX || !accept(std::string_view(e.name))) return true;
+        FileMeta f{{}, e.fdate, e.ftime, uint32_t(e.size)};
+        return strlcpy(f.text, e.name, sizeof(f.text)) < sizeof(f.text) && store(f);
+    });
+}
+
 template <class T, class Accept>
 bool names(const Session &sd, const std::string &path, Items<T> &items, bool dirs, Accept accept,
            bool *capacity_failed = nullptr, const char *only = "") {
@@ -202,31 +206,42 @@ struct CalendarCursor {
     uint8_t count = 0;
 };
 
+// A sender merges the newest nonempty month of each source. Counts
+// instead drain a source in order, reusing its open month of receipts.
+struct NewestMonth {
+    uint32_t before;
+    bool found = false;
+};
+
 // Calendar traversal closes each listing before descending or calling an
 // owner. The largest list is one month, independent of history length.
 template<class Visit>
 bool calendar_months(const std::string &root, bool sorted, bool *capacity_failed, Visit visit,
                      const Session *inherited = nullptr, uint32_t first_date = 0,
-                     CalendarCursor *saved = nullptr) {
+                     CalendarCursor *saved = nullptr, NewestMonth *newest = nullptr) {
     Items<Name> years;
     auto list = [&](const std::string &dir, Items<Name> &items, auto *slot, size_t width) {
         return list_names(items, slot, [&] {
             if (!names(dir, items, true, [=](auto n) { return digits(n, width); }, capacity_failed, "", inherited))
                 return false;
             if (sorted) sort_names(items);
+            if (newest && items.count > 1) std::reverse(items.p, items.p + items.count);
             return true;
         });
     };
     if (!list(root, years, saved ? &saved->years : nullptr, 4)) return false;
     for (size_t y = 0; y < years.count; ++y) {
         if (first_date && unsigned(atoi(years.p[y].text)) < first_date / 10000) continue;
+        if (newest && unsigned(atoi(years.p[y].text)) > newest->before / 100) continue;
         const auto year = root + "/" + years.p[y].text;
         Items<Name> months;
         if (!list(year, months, saved ? &saved->months : nullptr, 2)) return false;
         for (size_t m = 0; m < months.count; ++m) {
             const auto month = year + "/" + months.p[m].text;
             const uint32_t ym = atoi(years.p[y].text)*100 + atoi(months.p[m].text);
+            if (newest && ym >= newest->before) continue;
             if (ym >= first_date / 100 && !visit(month, ym)) return false;
+            if (newest && newest->found) return true;
         }
         if (saved) saved->months.count = 0;
     }
@@ -234,16 +249,38 @@ bool calendar_months(const std::string &root, bool sorted, bool *capacity_failed
     return true;
 }
 
-template<class Visit>
-bool clock_files(const std::string &root, bool sorted, bool *capacity_failed, Visit visit) {
-    return calendar_months(root, sorted, capacity_failed, [&](const auto &month, uint32_t ym) {
-        Items<FileMeta> files;
-        if (!file_metadata(month, files, [](auto n) {
+// Fixed-width clock names sort numerically. Only the inventory needs FAT
+// metadata and sorted paths. Clock selection keeps the original walk order.
+template<bool Inventory, class Visit>
+bool clock_files(const std::string &root, bool *capacity_failed, Visit visit) {
+    struct Stamp { uint64_t ms; };
+    struct Metadata : Stamp { uint16_t fdate, ftime; uint32_t size; };
+    using Clock = std::conditional_t<Inventory, Metadata, Stamp>;
+    return calendar_months(root, Inventory, capacity_failed, [&](const auto &month, uint32_t ym) {
+        Items<Clock> files;
+        if (!file_metadata(month, [](auto n) {
                 return n.size() == 18 && digits(n.substr(0, 13), 13) && n.substr(13) == ".json";
-            }, capacity_failed)) return false;
-        if (sorted) sort_names(files);
-        for (size_t i = 0; i < files.count; ++i)
-            if (!visit(month, ym, files.p[i])) return false;
+            }, [&](const FileMeta &f) {
+                const Stamp stamp{strtoull(f.text, nullptr, 10)};
+                if constexpr (Inventory) return files.push({stamp, f.fdate, f.ftime, f.size}, capacity_failed);
+                else return files.push(stamp, capacity_failed);
+            })) return false;
+
+        if constexpr (Inventory) {
+            if (files.count > 1) std::sort(files.p, files.p + files.count,
+                [](const Clock &a, const Clock &b) { return a.ms < b.ms; });
+        }
+        for (size_t i = 0; i < files.count; ++i) {
+            const auto &clock = files.p[i];
+            FileMeta f{};
+            snprintf(f.text, sizeof(f.text), "%013llu.json", (unsigned long long)clock.ms);
+            if constexpr (Inventory) {
+                f.fdate = clock.fdate;
+                f.ftime = clock.ftime;
+                f.size = clock.size;
+            }
+            if (!visit(month, ym, f)) return false;
+        }
         return true;
     });
 }
@@ -251,7 +288,8 @@ bool clock_files(const std::string &root, bool sorted, bool *capacity_failed, Vi
 template<class Visit>
 bool recording_days_with_revisions(const std::string &root, const char *day,
                                     bool *capacity_failed, Visit visit, const Session *inherited = nullptr,
-                                    uint32_t first_date = 0, CalendarCursor *saved = nullptr) {
+                                    uint32_t first_date = 0, CalendarCursor *saved = nullptr,
+                                    NewestMonth *newest = nullptr) {
     if (*day) {
         Turn owned;
         const Session &sd = inherited ? *inherited : owned;
@@ -304,6 +342,7 @@ bool recording_days_with_revisions(const std::string &root, const char *day,
         for (size_t i=0;i<dates.count;++i) {
             const auto &d=dates.p[i];
             if (!d.directory || (first_date && strtoul(d.text,nullptr,10) < first_date)) continue;
+            if (newest) newest->found = true;
             const auto revision=i+1<dates.count && !strcmp(d.text,dates.p[i+1].text)
                 ? dates.p[i+1].revision : d.revision;
             if (!saved || !saved->count) {
@@ -317,7 +356,7 @@ bool recording_days_with_revisions(const std::string &root, const char *day,
             saved->days[saved->count++] = {uint32_t(strtoul(d.text, nullptr, 10)), revision};
         }
         return !saved || !saved->count;
-    }, inherited, first_date, saved);
+    }, inherited, first_date, saved, newest);
 }
 
 template<class Visit>

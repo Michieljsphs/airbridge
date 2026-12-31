@@ -34,6 +34,8 @@
 #include "edf_pending.h"
 #include "edf_report.h"
 #include "edf_pending_store.h"
+#include "edf_sample_clock.h"
+#include "edf_session_name.h"
 #include "crc.h"
 #include "debug_log.h"
 #include "edf_catalog.h"
@@ -103,6 +105,8 @@ using DecodedFrame = Air10Stream::Frame;
 using Air10Stream::schema_has_field;
 using Air10Stream::decoded_value;
 using Air10Stream::decoded_value32;
+using Air10Edf::parse_decimal_field;
+using Air10Edf::valid_str_record;
 
 struct TimedFrame {
     uint32_t received_ms;
@@ -138,6 +142,27 @@ struct WaveClock {
     uint8_t last_sequence;
     uint32_t relative_ms;
     uint32_t pending_mkp_ms;
+
+    int32_t residual_sum;
+    int16_t residual_ms;
+    uint8_t frames;
+    bool warned;
+
+    // Two consecutive seconds displaced by at least half a frame. A
+    // persistent UART delay can look like a missed capture, so report
+    // the offset without inserting or deleting samples.
+    bool check_drift(int32_t residual) {
+        residual_sum += residual;
+        if (++frames != 25) return false;
+        const int16_t previous = residual_ms;
+        residual_ms = residual_sum / frames;
+        residual_sum = frames = 0;
+        const bool shifted = (previous >= 20 && residual_ms >= 20) ||
+                             (previous <= -20 && residual_ms <= -20);
+        if (warned || !shifted) return false;
+        warned = true;
+        return true;
+    }
 };
 
 static Status status = {true};
@@ -216,6 +241,8 @@ static uint32_t identification_mount = 0, identification_files = 0;
 static uint32_t identification_crc = 0;
 
 static WaveClock wave_clock = {};
+static SampleClock sample_clock;
+static SampleClock::Probe latest_stk;
 static TimedFrame pbt_samples[PBT_SAMPLE_COUNT];
 static uint8_t pbt_sample_count = 0;
 static uint8_t pbt_next_sample = 0;
@@ -242,6 +269,7 @@ static constexpr struct {
 };
 
 struct PldRow {
+    uint16_t slot;
     int16_t values[sizeof(pld_sources) / sizeof(pld_sources[0])];
 };
 static_assert(sizeof(PldRow) <= RAW_PAYLOAD_MAX, "PLD result fits the recorder queue");
@@ -305,21 +333,6 @@ static bool parse_hex_value(const char *text, size_t width, uint32_t &value) {
     return aircannect::parse_hex(text, width, value);
 }
 
-static bool parse_decimal_field(const uint8_t *text, size_t width,
-                                uint32_t &value) {
-    value = 0;
-    bool found_digit = false;
-    for (size_t i = 0; i < width; i++) {
-        if (text[i] == ' ') continue;
-        if (text[i] < '0' || text[i] > '9') return false;
-        const uint32_t digit = text[i] - '0';
-        if (value > (UINT32_MAX - digit) / 10) return false;
-        value = value * 10 + digit;
-        found_digit = true;
-    }
-    return found_digit;
-}
-
 static bool has_suffix(const char *text, const char *suffix) {
     if (!text || !suffix) return false;
     const size_t text_len = strlen(text);
@@ -355,12 +368,7 @@ static bool write_synced(int fd, const uint8_t *bytes, size_t size);
 
 static bool segment_name_valid(const SegmentState &s) {
     if (!s.prefix[0]) return !s.day[0];
-    if (s.prefix[15] || s.day[8] || s.prefix[8] != '_') return false;
-    for (size_t i = 0; i < 15; ++i) {
-        if (i < 8 && (s.day[i] < '0' || s.day[i] > '9')) return false;
-        if (i != 8 && (s.prefix[i] < '0' || s.prefix[i] > '9')) return false;
-    }
-    return true;
+    return EdfSessionName::valid(s.day, s.prefix);
 }
 
 static bool load_segment_state(uint64_t epoch) {
@@ -885,7 +893,7 @@ static bool fetch_str_record(uint8_t *record, size_t capacity, StrReadCursor &cu
     if (!cursor.duration_read ||
         !therapy_duration.present || therapy_duration.sample_count != 1) {
         cursor.duration_read = false;
-        if (!post_processing_cancelled()) post_error("STR duration unavailable");
+        if (!post_processing_yielded && !post_processing_cancelled()) post_error("STR duration unavailable");
         return false;
     }
 
@@ -894,10 +902,7 @@ static bool fetch_str_record(uint8_t *record, size_t capacity, StrReadCursor &cu
     const char *failed_tag = "";
     const char *failure = "render failed";
     for (auto &signal = cursor.signal; signal + 1 < schema.signal_count; signal++) {
-        if (post_processing_cancelled()) {
-            complete = false;
-            break;
-        }
+        if (post_processing_cancelled()) return false;
         if (millis() - trace.checked_ms >= 1000) {
             ++trace.probes;
             if (!trace.check_generation(generation, false)) return false;
@@ -913,6 +918,7 @@ static bool fetch_str_record(uint8_t *record, size_t capacity, StrReadCursor &cu
         } else if (mask_events && !strcmp(tag, "MSE")) {
             value = *mask_events;
         } else if (!read_stored_value(tag, session_native_day, value)) {
+            if (post_processing_yielded) return false;
             failure = "read failed";
             Log::logf(CAT_EDF, LOG_DEBUG,
                       "STR read failed for %s day=%04X\n",
@@ -1004,17 +1010,6 @@ static bool render_str_header(uint16_t first_day, uint32_t records,
            written == Air10Edf::header_size(Air10Edf::str_schema());
 }
 
-static bool valid_str_record(const uint8_t *record, size_t size) {
-    return record && size >= 4 &&
-           SdStorage::get_le16(record + size - 2) == crc16_ccitt(record, size - 2);
-}
-
-static bool valid_str_record(const uint8_t *record, size_t size,
-                             uint16_t expected_day) {
-    return record && SdStorage::get_le16(record) == expected_day &&
-           valid_str_record(record, size);
-}
-
 static bool parse_edf_start_day(const uint8_t *text, uint16_t &epoch_day) {
     if (!text || text[2] != '.' || text[5] != '.') return false;
     const uint8_t digit_offsets[] = {0, 1, 3, 4, 6, 7};
@@ -1060,42 +1055,9 @@ static bool str_contains_day(const char *therapy_day) {
     uint16_t wanted_day = 0;
     if (!parse_therapy_day(therapy_day, wanted_day)) return false;
 
-    const Air10Edf::Schema &schema = Air10Edf::str_schema();
-    const size_t header_size = Air10Edf::header_size(schema);
-    const size_t record_size = Air10Edf::record_size(schema);
     fs::File file = storage->open("/STR.edf", FILE_READ);
-    uint8_t fixed[256];
-    uint32_t stored_header_size = 0;
-    uint32_t records = 0;
-    uint32_t signal_count = 0;
-    if (!file || file.read(fixed, sizeof(fixed)) != sizeof(fixed) ||
-        !parse_decimal_field(fixed + 184, 8, stored_header_size) ||
-        !parse_decimal_field(fixed + 236, 8, records) ||
-        !parse_decimal_field(fixed + 252, 4, signal_count) || records == 0 ||
-        stored_header_size != header_size ||
-        signal_count != schema.signal_count ||
-        file.size() != header_size + records * record_size) {
-        if (file) file.close();
-        return false;
-    }
-
-    uint8_t *record = static_cast<uint8_t *>(aircannect::Memory::alloc_large(record_size));
-    bool present = false;
-    if (record && file.seek(header_size) &&
-        file.read(record, record_size) == record_size) {
-        const uint16_t first_day = SdStorage::get_le16(record);
-        const uint32_t offset = wanted_day >= first_day
-            ? static_cast<uint32_t>(wanted_day - first_day) : UINT32_MAX;
-        if (valid_str_record(record, record_size, first_day) &&
-            offset < records &&
-            file.seek(header_size + static_cast<size_t>(offset) * record_size) &&
-            file.read(record, record_size) == record_size) {
-            present = valid_str_record(record, record_size, wanted_day);
-        }
-    }
-    aircannect::Memory::free(record);
-    file.close();
-    return present;
+    Air10Edf::StrRecord record;
+    return file && record.read(file, wanted_day);
 }
 
 enum class LocalStrRead : uint8_t { Missing, Ready, Failed, Cancelled };
@@ -1133,14 +1095,10 @@ static LocalStrRead read_str_header(fs::File &file, uint8_t *header,
     const size_t header_size = Air10Edf::header_size(schema);
     const size_t record_size = Air10Edf::record_size(schema);
     uint8_t fixed[256];
-    uint32_t bytes = 0, signals = 0;
     if (!header || !work || file.read(fixed, sizeof(fixed)) != sizeof(fixed) ||
-        !parse_decimal_field(fixed + 184, 8, bytes) || bytes != header_size ||
-        !parse_decimal_field(fixed + 236, 8, records) || records > Air10StrTimeline::RECORD_LIMIT ||
-        !parse_decimal_field(fixed + 252, 4, signals) || signals != schema.signal_count ||
+        !Air10Edf::str_layout(fixed, file.size(), records) || records > Air10StrTimeline::RECORD_LIMIT ||
         !parse_edf_start_day(fixed + 168, first) ||
-        uint32_t(first) + records > UINT16_MAX ||
-        file.size() != header_size + records * record_size) return LocalStrRead::Failed;
+        uint32_t(first) + records > UINT16_MAX) return LocalStrRead::Failed;
 
     // Metadata belongs to this file, never to the currently connected device.
     char saved_recording[81] = {}, saved_date[9] = {};
@@ -1865,14 +1823,7 @@ static bool parse_brp_file_prefix(const char *path, char *prefix,
     if (!path || !prefix || prefix_size < 16) return false;
     const char *name = strrchr(path, '/');
     name = name ? name + 1 : path;
-    if (strlen(name) != 23 || strcmp(name + 15, "_BRP.edf") != 0 ||
-        name[8] != '_') {
-        return false;
-    }
-    for (size_t i = 0; i < 15; i++) {
-        if (i == 8) continue;
-        if (name[i] < '0' || name[i] > '9') return false;
-    }
+    if (!EdfSessionName::has_prefix(name) || strcmp(name + 15, "_BRP.edf")) return false;
     memcpy(prefix, name, 15);
     prefix[15] = 0;
     return true;
@@ -2878,7 +2829,8 @@ static void store_mask_pressure() {
 
 static void process_wave(const RawFrame &raw, const StreamSchema &schema,
                          const DecodedFrame &decoded) {
-    uint32_t sample_ms = relative_ms(raw.captured_ms);
+    const int32_t delay = sample_clock.delay_ms();
+    const uint32_t sample_ms = relative_ms(raw.captured_ms) - delay;
     if (!wave_clock.initialized) {
         Log::logf(CAT_EDF, LOG_DEBUG,
                   "BRP first seq=%u rx=%lu relative=%lu payload=%.*s\n",
@@ -2903,21 +2855,35 @@ static void process_wave(const RawFrame &raw, const StreamSchema &schema,
         }
         if (delta > 32 || drift > 400 || drift < -400) {
             Log::logf(CAT_EDF, LOG_DEBUG,
-                      "BRP resync seq=%u delta=%u rx=%lu drift=%ld\n",
+                      "BRP resync seq=%u delta=%u rx=%lu drift=%ld stk_ms=%ld\n",
                       unsigned(decoded.sequence), unsigned(delta),
-                      (unsigned long)raw.captured_ms, (long)drift);
+                      (unsigned long)raw.captured_ms, (long)drift, (long)delay);
+            wave_clock = {};
+            wave_clock.initialized = true;
             wave_clock.relative_ms = sample_ms;
-            wave_clock.pending_mkp_ms = 0;
             mkp_count = mkp_next = 0;
-        } else
+        } else {
+            if (wave_clock.check_drift(drift))
+                Log::logf(CAT_EDF, LOG_WARN,
+                          "TCE phase shift seq=%u rx=%lu residual_ms=%d stk_ms=%ld\n",
+                          unsigned(decoded.sequence), (unsigned long)raw.captured_ms,
+                          int(wave_clock.residual_ms), (long)delay);
             wave_clock.relative_ms = predicted;
+        }
     }
     wave_clock.last_sequence = decoded.sequence;
-    if (wave_clock.relative_ms >= segment_duration_ms)
+    if (wave_clock.relative_ms >= segment_duration_ms) {
+        if (sample_ms >= segment_duration_ms) return;
         wave_clock.relative_ms = sample_ms;
+    }
 
     const uint32_t record = wave_clock.relative_ms / 60000;
     const uint16_t slot = (wave_clock.relative_ms % 60000) / 40;
+    if (!slot && record && record % 5 == 0)
+        Log::logf(CAT_EDF, LOG_DEBUG,
+                  "TCE minute=%lu rx=%lu stk_ms=%ld residual_ms=%d\n",
+                  (unsigned long)record, (unsigned long)raw.captured_ms,
+                  (long)delay, int(wave_clock.residual_ms));
     int16_t value;
     if (decoded_value(schema, decoded, "RFL", value))
         store_sample(brp, "Flow.40ms", record, slot, value);
@@ -3045,22 +3011,30 @@ static void sample_pld() {
     if (!__atomic_load_n(&pld_running, __ATOMIC_ACQUIRE) ||
         !__atomic_load_n(&therapy_wanted, __ATOMIC_ACQUIRE)) return;
     const uint32_t started_ms = millis();
-    const uint32_t elapsed = started_ms - pld_origin;
-    if (elapsed >= pld_duration) return;
-    // A short previous burst does not predict the next 40/80 ms response mix.
-    // Use the full acquisition window without moving the EDF target.
-    const uint32_t lead_ms = PLD_SAMPLE_WINDOW_MS;
-    if (elapsed + lead_ms < 2000) return;
-    const uint32_t absolute_slot = (elapsed + lead_ms) / 2000;
-    if (last_pld_slot != UINT32_MAX && absolute_slot <= last_pld_slot) return;
-    if (absolute_slot * 2000 >= pld_duration) return;
     const uint32_t next = last_pld_slot == UINT32_MAX ? 1 : last_pld_slot + 1;
+    const uint32_t lead_ms = PLD_SAMPLE_WINDOW_MS;
+    const uint32_t elapsed_ms = started_ms - pld_origin;
+    // The fallback sampler runs on every writer turn. Only apply a new
+    // phase correction at the start of a burst, as in the dedicated task.
+    if (elapsed_ms >= pld_duration ||
+        elapsed_ms + lead_ms < next * 2000 + sample_clock.delay_ms()) return;
+
+    portENTER_CRITICAL(&status_mux);
+    const auto probe = latest_stk;
+    portEXIT_CRITICAL(&status_mux);
+    sample_clock.observe(probe);
+    const int32_t delay = sample_clock.delay_ms();
+    const uint32_t elapsed = elapsed_ms - delay;
+    const uint32_t absolute_slot = (elapsed + lead_ms) / 2000;
+    // A positive correction can move the start of this window one tick ahead.
+    if (absolute_slot < next || absolute_slot * 2000 >= pld_duration ||
+        absolute_slot * 2000 + delay >= pld_duration) return;
     if (absolute_slot > next)
         Log::logf(CAT_EDF, LOG_WARN, "PLD missed slots=%lu..%lu before slot=%lu elapsed=%lums\n",
                   (unsigned long)next, (unsigned long)(absolute_slot - 1),
                   (unsigned long)absolute_slot, (unsigned long)elapsed);
     last_pld_slot = absolute_slot;
-    const uint32_t target_ms = pld_origin + absolute_slot * 2000;
+    const uint32_t target_ms = pld_origin + absolute_slot * 2000 + delay;
     const StreamSchema *pbt_schema = __atomic_load_n(&pld_has_pbt, __ATOMIC_ACQUIRE)
         ? find_schema("PBT") : nullptr;
     TimedFrame selected_pbt = {};
@@ -3095,6 +3069,7 @@ static void sample_pld() {
 
     constexpr size_t count = sizeof(pld_sources) / sizeof(pld_sources[0]);
     PldRow row;
+    row.slot = absolute_slot;
     auto &values = row.values;
     uint32_t deferred = 0, polled = 0;
     uint8_t poll_count = 0;
@@ -3180,19 +3155,20 @@ static void sample_pld() {
 }
 
 static void store_pld_row(const RawFrame &raw) {
-    const uint32_t target_ms = raw.captured_ms;
-    const uint32_t elapsed = relative_ms(target_ms);
-    if (!elapsed || elapsed >= segment_duration_ms || elapsed % 2000) return;
-    const uint32_t record = elapsed / 60000;
-    const uint16_t slot = elapsed % 60000 / 2000;
+    // Queue latency may span another correction. MaskPress follows BRP
+    // slots, while BRH arrivals use the burst's original ESP deadline.
     PldRow row;
     memcpy(&row, raw.payload, sizeof(row));
+    const uint32_t elapsed = uint32_t(row.slot) * 2000;
+    if (!elapsed || elapsed >= segment_duration_ms) return;
+    const uint32_t record = row.slot / 30;
+    const uint16_t slot = row.slot % 30;
     for (size_t i = 0; i < sizeof(pld_sources) / sizeof(pld_sources[0]); i++)
         store_sample(pld, pld_sources[i].label, record, slot, row.values[i]);
     wave_clock.pending_mkp_ms = elapsed;
     store_mask_pressure();
     int16_t inspiration = EDF_MISSING;
-    (void)brh_inspiration(target_ms, inspiration);
+    (void)brh_inspiration(raw.captured_ms, inspiration);
     store_sample(pld, "Ti.2s", record, slot, inspiration);
 }
 
@@ -3305,7 +3281,8 @@ static void drain_raw_frames(TickType_t wait) {
 static void sample_oximetry() {
     if (!status.active) return;
     const uint32_t now = millis();
-    const uint32_t elapsed = min(relative_ms(now), segment_duration_ms);
+    const int32_t delay = sample_clock.delay_ms();
+    const uint32_t elapsed = min(relative_ms(now) - delay, segment_duration_ms);
     const uint32_t last_slot = min(elapsed / 1000, (segment_duration_ms - 1) / 1000);
     uint32_t first_slot = last_oxi_slot == UINT32_MAX ? 0 : last_oxi_slot + 1;
     // Bounded catch-up after worker stalls; never rewrite a closed minute.
@@ -3313,7 +3290,7 @@ static void sample_oximetry() {
                                      last_slot > 2 ? last_slot - 2 : 0));
     for (uint32_t absolute_slot = first_slot; absolute_slot <= last_slot; absolute_slot++) {
         last_oxi_slot = absolute_slot;
-        const uint32_t target_ms = session_clock.captured_ms + absolute_slot * 1000;
+        const uint32_t target_ms = session_clock.captured_ms + absolute_slot * 1000 + delay;
         oxi_reading_t reading;
         if (!OxiArbiter::snapshot_at(target_ms, reading) || !reading.valid ||
             int32_t(reading.timestamp_ms - session_clock.captured_ms) < 0 ||
@@ -3369,9 +3346,9 @@ static void pld_task(void *) {
         sample_pld();
         const uint32_t elapsed = millis() - pld_origin;
         const uint32_t next = last_pld_slot == UINT32_MAX ? 1 : last_pld_slot + 1;
-        const uint32_t target = next * 2000;
+        const uint32_t target = next * 2000 + sample_clock.delay_ms();
         TickType_t delay = portMAX_DELAY;
-        if (target < pld_duration && elapsed < pld_duration &&
+        if (next * 2000 < pld_duration && target < pld_duration && elapsed < pld_duration &&
             __atomic_load_n(&pld_running, __ATOMIC_ACQUIRE)) {
             const uint32_t due = target - PLD_SAMPLE_WINDOW_MS;
             delay = due > elapsed ? std::max<TickType_t>(1, pdMS_TO_TICKS(due - elapsed)) : 1;
@@ -3384,6 +3361,7 @@ static void pld_task(void *) {
 
 static void start_pld() {
     pld_origin = session_clock.captured_ms;
+    sample_clock.start(pld_origin);
     pld_duration = Air10Clock::milliseconds_to_noon(session_clock.native_start);
     last_pld_slot = UINT32_MAX;
     pbt_sample_count = pbt_next_sample = 0;
@@ -3740,6 +3718,7 @@ static void start_session(const ControlEvent &event, bool rollover = false) {
     portENTER_CRITICAL(&status_mux);
     const bool start_current = mask_on_ms == therapy_on_capture_ms &&
         __atomic_load_n(&therapy_wanted, __ATOMIC_ACQUIRE);
+    latest_stk = {0, session_clock.captured_ms};
     __atomic_store_n(&pld_running, start_current, __ATOMIC_RELEASE);
     if (start_current) status.raw_dropped = status.decode_errors = 0;
     portEXIT_CRITICAL(&status_mux);
@@ -3827,8 +3806,11 @@ static void update_record_status() {
 }
 
 static void close_segment(uint32_t captured_ms) {
-    const uint32_t records = min(relative_ms(captured_ms), segment_duration_ms) / 60000;
-    // Flush elapsed full minutes only; the unfinished tail stays in RAM.
+    // Count complete sampling minutes. At a boundary a BRP frame can
+    // already have committed a minute just before the stop reply.
+    const uint32_t elapsed = relative_ms(captured_ms) - sample_clock.delay_ms();
+    const uint32_t records = std::max({min(elapsed, segment_duration_ms) / 60000,
+        brp.output.records, pld.output.records, sad.output.records});
     bool complete = advance_record(brp, records);
     complete = advance_record(pld, records) && complete;
     complete = advance_record(sad, records) && complete;
@@ -3868,9 +3850,11 @@ static void close_segment(uint32_t captured_ms) {
               !complete ? "incomplete" : gaps ? "complete with gaps" : "complete",
               finished.file_prefix, finished.raw_dropped, finished.decode_errors,
               finished.sequence_gaps);
-    Log::logf(CAT_EDF, LOG_DEBUG, "records BRP=%u PLD=%u SAD=%u EVE=%u CSL=%u\n",
+    Log::logf(CAT_EDF, LOG_DEBUG, "records BRP=%u PLD=%u SAD=%u EVE=%u CSL=%u"
+              " stk_probes=%u stk_ms=%ld tce_residual_ms=%d\n",
               finished.brp_records, finished.pld_records,
-              finished.sad_records, finished.eve_records, finished.csl_records);
+              finished.sad_records, finished.eve_records, finished.csl_records,
+              sample_clock.probes(), (long)sample_clock.delay_ms(), int(wave_clock.residual_ms));
 }
 
 static bool advance_segment(uint32_t captured_ms) {
@@ -4075,6 +4059,8 @@ static bool refresh_str_day(uint16_t day, uint32_t generation,
     if (!str_collected.ready && !str_collected.metadata_pending) {
         str_collected.ready = collect_str_summary(record, generation, trace,
             str_collected.cursor, compare_saved && !required && !str_collected.force_full_read);
+        if (post_processing_yielded && !strcmp(trace.result, "read_failed"))
+            trace.result = "interrupted";
         if ((required && AB_EDF_PROFILE_ENABLED) ||
             (!str_collected.ready && (required || !post_processing_yielded))) {
             const bool observed = trace.generation_read && (str_collected.ready ||
@@ -4208,7 +4194,6 @@ static bool refresh_str_day(uint16_t day, uint32_t generation,
         SdStorage::release();
         SdStorage::finish_maintenance();
         sd_ms += millis() - publish_started;
-        if (file_changed && !count) ExportSync::request_backlog_refresh(true);
         if (success) str_collected.metadata_pending = false;
         if (!success || !summary_ready) {
             if (str_collected.ready && !post_processing_yielded)
@@ -4588,9 +4573,9 @@ static void cleanup_pending_import() {
         if (work) { work->~Cleanup(); aircannect::Memory::free(work); work = nullptr; }
         files = current_files; mount = current_mount; finished = false;
     }
-    if (finished || journals_deferred || !audit_can_continue() ||
-        TaskCoordination::runtime.snapshot().at(millis()).tasks.maintenance_paused() ||
-        !SdStorage::try_acquire_idle()) return;
+    if (finished || journals_deferred || !audit_can_continue()) return;
+    const auto tasks = TaskCoordination::runtime.snapshot().at(millis()).tasks;
+    if (tasks.exporting || tasks.maintenance_paused() || !SdStorage::try_acquire_idle()) return;
     if (!work) {
         void *memory = aircannect::Memory::alloc_large(sizeof(EdfPending::Store::Cleanup));
         if (memory) work = new (memory) EdfPending::Store::Cleanup;
@@ -4999,6 +4984,13 @@ void init() {
               raw_queue_capacity == RAW_QUEUE_CAPACITY_PSRAM ? "PSRAM" : "internal");
 }
 
+void observe_stk(uint32_t ticks, uint32_t received_ms) {
+    portENTER_CRITICAL(&status_mux);
+    if (__atomic_load_n(&pld_running, __ATOMIC_ACQUIRE))
+        latest_stk = {ticks, received_ms};
+    portEXIT_CRITICAL(&status_mux);
+}
+
 void therapy_started() {
     const uint32_t captured_ms = millis();
     portENTER_CRITICAL(&status_mux);
@@ -5062,6 +5054,7 @@ namespace EdfRecorder {
 
 void init() {}
 void tick_metadata() {}
+void observe_stk(uint32_t, uint32_t) {}
 void therapy_started() {}
 void request_stop() {}
 bool begin_clock_write(const char **reason) {

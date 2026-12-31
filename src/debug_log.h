@@ -15,7 +15,7 @@ typedef enum {
     LOG_DEBUG = 3,
 } log_level_t;
 
-typedef enum {
+typedef enum : uint8_t {
     CAT_GENERAL = 0,
     CAT_OXI,
     CAT_TCP,
@@ -64,6 +64,7 @@ namespace Log {
     void set_level(log_level_t lvl);
     log_level_t get_level();
 
+    int category_count();
     void set_cat_level(log_cat_t cat, log_level_t lvl);
     log_level_t get_cat_level(log_cat_t cat);
 

@@ -15,6 +15,9 @@ enum class Action : uint8_t { Days = 0, Summary = 1, History = 3, Prepare = 4, R
 enum class View : uint8_t { Day, Period };
 
 constexpr size_t MAX_SESSION_COUNT = 8192;
+// In native windows only. The stored MaskPress track is still the PLD mean.
+constexpr uint8_t BRP_PRESSURE = 16;
+constexpr uint32_t WINDOW_CHANNELS = (1u << (BRP_PRESSURE + 1)) - 1;
 
 struct Request {
     enum Publications : uint8_t { All, Selected, Night, Period };
@@ -29,7 +32,7 @@ struct Request {
     bool raw = false;
     uint64_t archive_id = 0;
     uint64_t from_ms = 0, to_ms = 0;
-    uint16_t channels = 0;
+    uint32_t channels = 0;
     bool operator==(const Request &other) const;
 };
 
@@ -37,6 +40,7 @@ struct Request {
 struct JobList {
     static constexpr size_t Capacity = 32;
     uint32_t ids[Capacity] = {};
+    uint32_t boot_id = 0;  // Job IDs and data revisions are local to this boot.
     uint32_t ready = 0, stale = 0, last_admitted = 0;
     uint32_t retry_revision = 0;  // Work mutex released after a refused submission.
     uint32_t pending() const { return ~(ready | stale); }
@@ -75,6 +79,13 @@ bool valid(const Request &request);
 StorageBrowser::StartResult open_artifact(const char *day, const char *digest,
     bool document, StorageBrowser::Request &ranges, StorageBrowser::Ready ready,
     std::weak_ptr<StorageBrowser::Transfer> &active);
+
+#if AB_STORAGE_HAS_SDCARD
+// A zero size starts a stream. The last sample count is released only after
+// the worker has checked the source revisions. Ready can also run inline.
+bool open_window(const Request &request, StorageBrowser::Ready ready,
+    std::weak_ptr<StorageBrowser::Transfer> &active, const char **error);
+#endif
 
 // Two work jobs, plus one Days slot when background work fills admission.
 // Identical active requests coalesce without waiting for the work mutex.

@@ -13,9 +13,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      PLATFORMIO_VERSION: '6.1.19'
-      PLATFORMIO_BUILD_CACHE_DIR: ${{ github.workspace }}/.pio/build-cache
 
     steps:
       - name: Check out source
@@ -23,52 +20,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Cache PlatformIO dependencies
-        continue-on-error: true
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.platformio/.cache
-            ~/.platformio/packages
-            ~/.platformio/platforms
-            .pio/libdeps
-          key: >-
-            ${{ runner.os }}-pio-${{ env.PLATFORMIO_VERSION }}-deps-${{
-            hashFiles('platformio.ini', 'lib/libsmb2/**') }}
-          restore-keys: |
-            ${{ runner.os }}-pio-${{ env.PLATFORMIO_VERSION }}-deps-
-
-      - name: Cache PlatformIO build objects
-        continue-on-error: true
-        uses: actions/cache@v6
-        with:
-          path: .pio/build-cache
-          key: >-
-            ${{ runner.os }}-pio-${{ env.PLATFORMIO_VERSION }}-build-${{
-            hashFiles('platformio.ini', 'lib/libsmb2/**') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-pio-${{ env.PLATFORMIO_VERSION }}-build-${{ hashFiles('platformio.ini', 'lib/libsmb2/**') }}-
-            ${{ runner.os }}-pio-${{ env.PLATFORMIO_VERSION }}-build-
-
-      - name: Create build environment
-        run: |
-          python3 -m venv .ci-venv
-          .ci-venv/bin/python -m pip install \
-            --disable-pip-version-check \
-            platformio=="$PLATFORMIO_VERSION"
-
       - name: Build firmware artifacts
-        run: |
-          .ci-venv/bin/python python/tools/build_release.py \
-            --pio .ci-venv/bin/pio \
-            --output dist
+        uses: ./.github/actions/build-firmware
+        with:
+          save-cache: 'true'
 
       - name: Build release notes
         run: |
           python3 python/tools/build_release_notes.py \
             "$GITHUB_REF_NAME" \
-            --output dist/RELEASE_NOTES.md
+            --output dist/RELEASE_NOTES.md \
+            --ota-manifest dist/airbridge-release.json
 
       - name: Publish Gitea release
         uses: https://gitea.com/actions/gitea-release-action@b8d9144f302c68610911db1aaf722708d5c02d94
@@ -82,4 +44,5 @@ jobs:
             dist/airbridge-*.elf
             dist/airbridge-release.json
             dist/RELEASE_NOTES.md
+            dist/airbridge-*-RELEASE_NOTES.md
             dist/SHA256SUMS

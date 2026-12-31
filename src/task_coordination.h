@@ -101,7 +101,8 @@ struct Activity {
         return live_priority || recording || (respect_pending && reports.foreground_pending);
     }
 
-    bool background_paused() const { return foreground(false) || export_storage || updating; }
+    bool scans_paused() const { return foreground(false) || updating; }
+    bool background_paused() const { return scans_paused() || export_storage; }
 
     // Never make an inventory wait for a report that needs its results.
     bool maintenance_paused() const {
@@ -120,29 +121,38 @@ struct Activity {
 // Capture once per decision. Never keep a snapshot across a wait, an SD
 // grant or a network reservation.
 struct Conditions {
+    static constexpr const char *UsbStorageActive = "usb_storage_active";
+    static constexpr const char *SdUnavailable = "sd_unavailable";
+
     bool standby, local, online, readers, mounted;
     Activity tasks{};
     uint32_t online_ms = UINT32_MAX, network_generation = 0, generation = 0;
+    bool media_lost = false;
+
+    const char *storage_blocked(bool require_mount = true) const {
+        // Removal closes local access before the driver can unmount the card.
+        if (media_lost) return SdUnavailable;
+        if (!local) return UsbStorageActive;
+        return require_mount && !mounted ? SdUnavailable : nullptr;
+    }
 
     bool can_sync(bool network_only = false) const {
         return !blocked(true, network_only);
     }
 
     const char *blocked(bool configured, bool network_only = false) const {
-        if (!network_only && !local) return "usb_storage_active";
-        if (!network_only && !mounted) return "sd_unavailable";
+        if (!network_only) {
+            if (const auto *reason = storage_blocked()) return reason;
+        }
         if (!configured) return "not_configured";
         if (!standby) return "not_idle";
-        if (tasks.foreground(false)) return "busy";
+        if (tasks.foreground(false)) return "foreground";
         return online ? nullptr : "offline";
     }
 
     const char *wait(bool network_only, const char *operation = nullptr, bool backoff = false) const {
-        if (!standby) return "standby";
-        if (!network_only && !local) return "usb";
-        if (tasks.foreground(false)) return "foreground";
+        if (const auto *reason = blocked(true, network_only)) return reason;
         if (operation) return operation;
-        if (!online) return "network";
         if (backoff) return "retry_backoff";
         return !network_only && readers ? "sd_reader_wait" : nullptr;
     }
@@ -184,7 +194,7 @@ public:
     Snapshot snapshot() const {
         Guard guard(*this);
         auto copy = inputs;
-        copy.state.local = local && !lost;
+        copy.state.local = local && !copy.state.media_lost;
         copy.state.tasks = activity();
         return copy;
     }
@@ -215,7 +225,7 @@ public:
     }
 
     void local_access(bool value) { set(local, value); }
-    void media_lost(bool value) { set(lost, value); }
+    void media_lost(bool value) { set(inputs.state.media_lost, value); }
     void mounted(bool value) { set(inputs.state.mounted, value); }
     void waiting_for_readers(bool value) { set(inputs.state.readers, value); }
 
@@ -223,7 +233,7 @@ public:
     // with USB closing local admission. No lock spans the remote request.
     bool reserve_receipt() {
         Guard guard(*this);
-        if (!local || lost || (state & Receipt)) return false;
+        if (!local || inputs.state.media_lost || (state & Receipt)) return false;
         commit(state | Receipt);
         return true;
     }
@@ -436,7 +446,7 @@ private:
     std::atomic<uint32_t> state{0};
     unsigned queued_manual = 0, queued_post = 0;
     Snapshot inputs;
-    bool idle = true, stopped = false, streaming = false, local = true, lost = false;
+    bool idle = true, stopped = false, streaming = false, local = true;
 };
 
 inline Runtime runtime;
@@ -449,7 +459,7 @@ struct UpdateConditions {
     const char *blocked(const Conditions &state, bool queue_behind_export = false) const {
         if (!initialized) return "ota_unavailable";
         if (occupied) return "ota_busy";
-        if (!state.local) return "usb_storage_active";
+        if (const auto *reason = state.storage_blocked(false)) return reason;
         if (!device_allowed) return "device_not_idle";
         if (resmed_active) return "resmed_ota_active";
         return feeding || waiting_for_exports || state.tasks.recording ||

@@ -92,8 +92,9 @@ to `off`. VPN settings take effect after saving the complete profile.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `update_url` | GitHub latest-release manifest | Release manifest URL. A release can move this setting to a verified manifest for this board. Empty disables update checks. |
+| `update_url` | [Stable channel](https://airbridge.empeka.pl/ota/airbridge-release.json) | Release manifest URL. A release can move this setting to a verified manifest for this board. Empty disables update checks. |
 
+For development builds, use `https://airbridge.empeka.pl/ota/dev/airbridge-release.json`.
 Update checks are automatic. Installing an available update requires
 confirmation on the OTA tab.
 
@@ -112,7 +113,7 @@ AirBridge, independently of `resmed_time`.
 
 ### Storage export
 
-SMB and SleepHQ export require SD support and a mounted card.
+Exporting recordings requires SD support and a mounted card.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -122,6 +123,14 @@ SMB and SleepHQ export require SD support and a mounted card.
 | `smb_endpoint` | *(empty)* | Destination in `//host/share/optional/path` form |
 | `smb_user` | *(empty)* | SMB username |
 | `smb_password` | *(empty)* | SMB password |
+| `nfs_enabled` | false | Enable NFSv3 export over TCP |
+| `nfs_auto_after_therapy` | true | Automatic export when enabled, manual when disabled |
+| `nfs_daily_verify` | false | In automatic mode, check the share daily and restore missing files |
+| `nfs_host` | *(empty)* | Server hostname or IP address |
+| `nfs_export` | *(empty)* | Absolute path exported by the server, e.g. `/volume1/cpap` |
+| `nfs_dir` | *(empty)* | Optional subdirectory relative to the export, e.g. `airbridge` |
+| `nfs_uid` | 65534 | Numeric user ID sent to the server |
+| `nfs_gid` | 65534 | Numeric group ID sent to the server |
 | `sleephq_enabled` | false | Enable SleepHQ export |
 | `sleephq_auto_after_therapy` | true | Export mode: `true` for automatic, `false` for manual |
 | `sleephq_client_id` | *(empty)* | SleepHQ API client ID |
@@ -130,6 +139,16 @@ SMB and SleepHQ export require SD support and a mounted card.
 | `sleephq_device_id` | *(empty)* | Optional SleepHQ device ID for CPAP imports |
 | `sleephq_oximetry_source` | *(empty)* | Empty disables oximetry uploads; `auto` includes all devices; `udp` or a device ID selects just that source. Independent of the local report selection. |
 | `sleephq_prefer_bin` | false | By default SleepHQ receives CSV. When live and ring-memory CSVs from the same device overlap, the shorter sampling interval wins. At equal intervals SleepHQ receives the memory recording. When enabled it receives original BIN recordings where available. Devices with history downloads enabled wait for their original; live-only devices and UDP still send CSV. |
+| `aerivue_enabled` | false | Enable Aerivue export |
+| `aerivue_auto_after_therapy` | true | Automatic export when enabled, manual when disabled |
+| `aerivue_key` | *(empty)* | Aerivue upload key, up to 192 printable ASCII characters without spaces |
+| `aerivue_oximetry_source` | *(empty)* | Leave empty for CPAP only. Choose `auto` for all oximeters, `udp` or a device ID for one source. |
+| `aerivue_prefer_bin` | false | Send CSV by default. Enable to wait for original BIN recordings from devices with history downloads. Other sources still send CSV. |
+| `breathingroom_enabled` | false | Enable Breathing Room export |
+| `breathingroom_auto_after_therapy` | true | Automatic export when enabled, manual when disabled |
+| `breathingroom_token` | *(empty)* | Personal access token with write access, up to 192 printable ASCII characters without spaces. Changing the token starts a separate sync history. |
+| `breathingroom_oximetry_source` | *(empty)* | Leave empty for CPAP only. With Premium, choose `auto` for all oximeters, `udp` or a device ID for one source. |
+| `breathingroom_prefer_bin` | false | Send ViHealth CSV by default. Enable to wait for original BIN recordings from devices with history downloads. Other sources still send CSV. |
 
 ### Oximetry
 
@@ -187,9 +206,12 @@ All commands are prefixed with `$`. Anything without `$` is sent to the AirSense
 | `$CONFIG key value` | Set value (not saved until SAVE) |
 | `$CONFIG SAVE` | Persist to NVS |
 | `$CONFIG RESET` | Reset all to defaults |
-| `$EXPORT STATUS` | Show SMB and SleepHQ state, progress, and last error |
+| `$EXPORT STATUS` | Show export state, progress and last error for each destination |
 | `$EXPORT SMB` | Sync pending recordings to SMB |
+| `$EXPORT NFS` | Sync pending recordings to NFS |
 | `$EXPORT SLEEPHQ` | Sync pending recordings to SleepHQ |
+| `$EXPORT AERIVUE` | Sync pending recordings to Aerivue |
+| `$EXPORT BREATHINGROOM` | Sync pending recordings to Breathing Room |
 | `$WIFI` / `$WIFI STATUS` | Connection state, RSSI, roaming flag |
 | `$WIFI LIST` | List configured networks |
 | `$WIFI ADD ssid pass` | Add a network (max 4) |
@@ -212,4 +234,8 @@ All commands are prefixed with `$`. Anything without `$` is sent to the AirSense
 | `$REBOOT` | Restart device |
 
 Log categories: `GENERAL`, `OXI`, `TCP`, `WIFI`, `OTA`, `WEB`, `ARB`, `HEALTH`,
-`EXPORT`, `EDF`, `STREAM`, `STORAGE`, `TIME`, `CONFIG`, `REPORT`, `ALL`
+`EXPORT`, `EDF`, `STREAM`, `STORAGE`, `TIME`, `CONFIG`, `REPORT`, `ALL`.
+
+`$LOG EXPORT INFO` sets the level for all exporters and shared export messages.
+Use `$LOG BR DEBUG` to change only Breathing Room. The other exporter categories
+are `SMB`, `NFS`, `SLEEPHQ` and `AERIVUE`. Levels survive a restart.

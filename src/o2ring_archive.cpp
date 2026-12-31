@@ -10,6 +10,7 @@
 #include "airsense_state.h"
 #include "debug_log.h"
 #include "json_util.h"
+#include "wifi_setup.h"
 #include <FS.h>
 #include <atomic>
 #include <new>
@@ -82,24 +83,27 @@ bool observe(Items<Bin> &bins, const char *source, SourceIdentity &identity, con
     if (file.size() > 8192) return true;
     aircannect::JsonAllocator alloc;
     JsonDocument doc(&alloc);
-    size_t n = file.size();
-    auto *p = static_cast<uint8_t *>(aircannect::Memory::alloc_large(n, n <= 4096));
+    const size_t n = file.size();
+    auto *clocks = fold ? &fold->index : index;
+    auto *page = clocks ? clocks->json_buffer(n) : nullptr;
+    auto *p = page ? page : static_cast<uint8_t *>(aircannect::Memory::alloc_large(n, n <= 4096));
     if (!p) return no_capacity(capacity_failed);
     bool ok = file.read_at(0, p, n > READ_CHUNK_BYTES ? READ_CHUNK_BYTES : n);
     if (ok && n > READ_CHUNK_BYTES)
         ok = file.read_at(READ_CHUNK_BYTES, p + READ_CHUNK_BYTES, n - READ_CHUNK_BYTES);
     file.close();
-    auto err =
-        ok ? deserializeJson(doc, p, n) : DeserializationError(DeserializationError::IncompleteInput);
-    aircannect::Memory::free(p);
+    // The following clock edits can reuse the page. The document owns its strings.
+    const uint8_t *input = p;
+    auto err = ok ? deserializeJson(doc, input, n) : DeserializationError(DeserializationError::IncompleteInput);
+    if (!page) aircannect::Memory::free(p);
     if (!ok) return false;
     if (err == DeserializationError::NoMemory) return no_capacity(capacity_failed);
     if (err || !doc["utc_ms"].is<int64_t>() || !doc["ring_minus_utc_s"].is<int64_t>()) return true;
     const auto ids = doc["FileList"].as<JsonString>();
     if (ids.isNull()) return true;
     const int64_t when = doc["utc_ms"], delta = doc["ring_minus_utc_s"];
-    if (when < 1704067200000LL || when > 4102444800000LL || delta < -3155760000LL ||
-        delta > 3155760000LL) return true;
+    if (!WiFiSetup::plausible_epoch(when / 1000) || when > 4102444800000LL ||
+        delta < -3155760000LL || delta > 3155760000LL) return true;
 
     const char *peer = doc["ble"] | "";
     char canonical[17];
@@ -494,7 +498,7 @@ bool read_clocks(const std::string &root, const char *source, SourceIdentity &id
         if (!p) return no_capacity(capacity_failed);
         fold.reset(new(p) Fold{*index,source,identity});
     }
-    if (!clock_files(root + "/clock", false, capacity_failed, [&](const auto &dir, uint32_t, const FileMeta &f) {
+    if (!clock_files<false>(root + "/clock", capacity_failed, [&](const auto &dir, uint32_t, const FileMeta &f) {
         return observe(bins,source,identity,dir+"/"+f.text,replay,capacity_failed,nullptr,{},fold.get());
     })) return false;
     Turn sd;
@@ -537,11 +541,6 @@ bool archive_source(const char *source, const char *day, const ReportOximetry::V
     std::unique_ptr<BinScratch, decltype(&aircannect::Memory::free)> scratch(nullptr, aircannect::Memory::free);
     auto convert_batch = [&](bool more) {
         if (!bins.count) return true;
-        if (!scratch) {
-            auto *mem = aircannect::Memory::alloc_large(sizeof(BinScratch), false);
-            if (!mem) return no_capacity(capacity_failed);
-            scratch.reset(new (mem) BinScratch);
-        }
         bool matched=false;
         if (index) {
             if (!ready && !index->source(source,identity,ready,false)) return false;
@@ -583,6 +582,12 @@ bool archive_source(const char *source, const char *day, const ReportOximetry::V
                 replay.reset(new (mem) ClockReplay{});
             }
             if (!read_clocks(root, source, identity, bins, replay.get(), capacity_failed)) return false;
+        }
+
+        if (!scratch) {
+            auto *mem = aircannect::Memory::alloc_large(sizeof(BinScratch), false);
+            if (!mem) return no_capacity(capacity_failed);
+            scratch.reset(new (mem) BinScratch);
         }
         for (size_t i = 0; i < bins.count; ++i) {
             auto &bin = bins.p[i];

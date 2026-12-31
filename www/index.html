@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AirBridge</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+<link rel="mask-icon" href="/safari-pinned-tab.svg" color="teal">
+<link rel="manifest" href="/site.webmanifest" crossorigin="use-credentials">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{color-scheme:light dark}
@@ -35,8 +40,34 @@ html:not([data-theme-ready]) .app,html:not([data-theme-ready]) .bottom-nav{visib
 .sync-run-heading>[data-i18n]{flex:none}
 .sync-run-heading [data-sync="run-result"]{flex:1;min-width:0;block-size:1.5em;line-height:1.5;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;text-align:right;font-weight:400}
 .sync-run-heading [data-error="true"]{color:var(--red)}
+#p-setup{max-width:680px;margin-inline:auto}
 #p-setup .btn-row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-#p-setup input,#p-setup select{max-width:100%}
+#p-setup .row>input,#p-setup .row>select,#p-setup .row>div{width:48%;max-width:100%}
+#p-setup .row>div :is(input,select){flex:1;min-width:140px;max-width:100%}
+#p-setup .row{gap:12px}
+#p-setup .sync-note{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+#setupNote{color:var(--text);margin-bottom:14px}
+#setupDeviceInfo{white-space:pre-line}
+#setupDeviceWarning{border-left:3px solid var(--orange);padding-left:12px;color:var(--text)}
+#setupDeviceWarning strong{display:block;color:var(--orange);font-size:14px;margin-bottom:4px}
+#setupActions{margin-top:18px}
+#setupBack{margin-right:auto}
+#p-setup .card-header{margin-bottom:10px;gap:12px}
+#setupTitle{margin:0;text-transform:none;font-size:17px;letter-spacing:normal}
+#setupProgress{font-size:13px;font-variant-numeric:tabular-nums;color:var(--text-dim);white-space:nowrap}
+#setupTrack{display:flex;gap:4px;margin-bottom:18px}
+#setupTrack span{flex:1;height:4px;border-radius:4px;background:var(--border-light)}
+#setupTrack .active{background:var(--accent)}
+#setupExports{display:grid;gap:6px;margin:14px 0 20px}
+#setupExports label{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border-light);border-radius:8px;font-size:14px;cursor:pointer}
+#setupExports label:hover{background:var(--hover-strong)}
+#setupExports label:has(:checked){background:var(--accent-dim);border-color:var(--accent)}
+#setupExports input{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
+#setupTestPanel{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;margin-top:12px}
+#setupTestResult{flex:1 1 180px;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+#setupNote:empty,#setupTestResult:empty{display:none}
+#setupTestResult.ok{color:var(--green)}
+#setupTestResult.err{color:var(--red)}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg,Canvas);color:var(--text,CanvasText);min-height:100vh;overflow:hidden}
 button,input,select,textarea{font-family:inherit}
 input::file-selector-button{font:inherit}
@@ -45,7 +76,7 @@ input::file-selector-button{font:inherit}
 /* Sidebar */
 .sidebar{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto}
 .sidebar .brand{padding:20px 16px;border-bottom:1px solid var(--border)}
-.sidebar .brand h1{font-size:24px;font-weight:700;color:var(--accent);letter-spacing:0.5px}
+.brand-logo{display:block;width:100%;margin-bottom:4px}
 .sidebar .brand small{font-size:11px;color:var(--text-dim);display:block;margin-top:2px}
 .update-notice{display:block;margin-top:9px;color:var(--orange);font-size:12px;font-weight:600;line-height:1.4;text-decoration:none;overflow-wrap:anywhere}
 .update-notice:hover{color:var(--text);text-decoration:underline}
@@ -73,7 +104,7 @@ input::file-selector-button{font:inherit}
 .wifi-bars span:nth-child(3){height:9px}
 .wifi-bars span:nth-child(4){height:12px}
 .wifi-bars span.on{background:var(--accent)}
-.content{flex:1;overflow-y:auto;padding:20px 24px}
+.content{--content-padding-y:20px;flex:1;overflow-y:auto;padding:var(--content-padding-y) 24px}
 
 /* Panes */
 .pane{display:none;max-width:1080px}.pane.active{display:block}
@@ -267,6 +298,7 @@ input::file-selector-button{font:inherit}
 .report-plots canvas:focus{outline:none}
 .report-plots canvas:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .report-chart-surface{position:relative}
+.report-chart-surface canvas[data-report-deferred]{opacity:0}
 .report-plot-overlay{position:absolute;inset:18px 8px 0 44px;overflow:hidden;pointer-events:none;--axis-height:22px}
 .report-plot-cursor{position:absolute;inset:0}
 .report-plot-cursor::before{content:"";position:absolute;left:var(--cursor-x);top:0;bottom:var(--axis-height);border-left:1px dashed var(--cursor);transform:translateX(-.5px)}
@@ -283,11 +315,19 @@ input::file-selector-button{font:inherit}
 .report-chart-head,.report-chart-toolbar{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;font-variant-numeric:tabular-nums}
 .report-chart-head{justify-content:flex-start;margin-bottom:4px}
 .report-chart-value{color:var(--text);font-variant-numeric:tabular-nums}
-.report-chart-toolbar{justify-content:flex-end;color:var(--text-dim)}
-.report-chart-actions{display:flex;align-items:center;gap:8px;border:0;padding:0;min-width:0}
+.report-chart-toolbar{position:sticky;top:calc(-1 * var(--content-padding-y));z-index:2;
+  background:var(--bg,Canvas);padding-block:6px;justify-content:flex-end;color:var(--text-dim)}
+/* Leave the 44px touch targets, toolbar padding and focus ring clear. */
+.report-chart-stack :is(button,input,canvas){scroll-margin-top:60px}
+.report-chart-actions{display:flex;align-items:center;gap:8px;border:0;padding:0;margin:0;min-width:0}
 #reportChartsCard[data-empty] #reportEventStrip,#reportChartsCard[data-empty] .report-plot-overlay{visibility:hidden}
 .report-chart-actions .btn{padding:8px 12px;min-width:36px;transition-property:color,background-color,border-color,opacity}
-@media(max-width:600px){.report-chart-actions{flex-wrap:wrap;gap:4px}.report-chart-actions .btn{min-width:44px;min-height:44px}}
+#reportClearPin{display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:600px){
+  .report-chart-actions{gap:4px}
+  .report-chart-actions .btn{min-width:44px;min-height:44px;padding:8px 5px}
+}
+@media(max-width:350px){#reportPinTime{display:none}}
 #reportSessions{margin:10px 0 0}
 #reportCursor{min-width:8ch;color:var(--text);font-variant-numeric:tabular-nums}
 .row input[type=number]{width:100px}
@@ -304,6 +344,9 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .btn-danger{background:var(--danger-bg);color:var(--danger-ink);border-color:var(--danger-bg)}
 .btn-danger:hover{background:var(--danger-hover)}
 .btn-group{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.device-actions{container-type:inline-size;display:grid;grid-template-columns:repeat(4,1fr)}
+.device-actions .btn{font-size:11px;padding:6px;white-space:nowrap}
+@container (max-width:340px){.device-actions .btn{grid-column:span 2}}
 .btn-row{margin-top:12px;text-align:right}
 .icon-button{display:inline-flex;align-items:center;justify-content:center;width:32px;height:30px;padding:4px;flex:none}
 .icon-button svg{width:18px;height:18px}
@@ -470,6 +513,7 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .release-notes-body :is(h1,h2,h3,h4,h5,h6){font-size:14px;line-height:1.4;margin:20px 0 10px;color:var(--accent)}
 .release-notes-body h1{font-size:18px}.release-notes-body h2{font-size:16px}
 .release-notes-body>:first-child{margin-top:0}
+.release-notes-body a{color:var(--accent)}
 .release-notes-body p,.release-notes-body ul,.release-notes-body pre{margin:10px 0}
 .release-notes-body ul{padding-left:22px}.release-notes-body li{margin:5px 0}
 .release-notes-body code{font:12px 'SF Mono',Consolas,monospace;background:var(--surface);border-radius:4px;padding:2px 4px}
@@ -486,13 +530,22 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
   .clinical-section .clinical-value select{width:max-content;min-width:min(var(--field-width),100%)}
   [data-config-form] .row{flex-direction:column;align-items:stretch;gap:8px}
   [data-config-form] .row input,[data-config-form] .row select{width:100%}
-  #p-setup .row{flex-direction:column;align-items:stretch;gap:8px}
-  #p-setup .row input{width:100%}
+  #p-setup .card{padding:16px}
+  #p-setup .row{flex-direction:column;align-items:stretch;gap:6px;padding:6px 0}
+  #p-setup .row>div,#p-setup .row input,#p-setup .row select{width:100%;min-height:36px}
+  #setup-nfs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
+  #setup-nfs .row:not(:has([data-key="nfs_uid"],[data-key="nfs_gid"])){grid-column:1/-1}
+  #setupTestPanel{row-gap:6px;margin-top:8px}
+  #setupTest{width:100%}
+  #p-setup .btn{min-height:40px;padding:8px 12px}
+  #p-setup #setupActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:14px}
+  #setupBack{margin:0}
+  #setupSkip[hidden]+button{grid-column:1/-1}
   body{display:flex;flex-direction:column;min-height:0;height:100vh;height:100dvh}
   .app{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);height:auto;flex:1;min-height:0}
   .sidebar{display:none}
   .bottom-nav{display:flex}
-  .content{padding:16px}
+  .content{--content-padding-y:16px;padding:var(--content-padding-y)}
   .card-grid{grid-template-columns:1fr}
   .chart-row-2{grid-template-columns:1fr}
   .topbar{padding:10px 16px}
@@ -530,7 +583,28 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <h1>AirBridge</h1>
+      <h1 aria-label="AirBridge">
+        <svg class="brand-logo" aria-hidden="true" viewBox="-1 18 562 112" fill="none"
+             stroke="var(--accent,currentColor)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+          <g transform="translate(0 13) scale(.8)" stroke-width="13">
+            <path stroke="currentColor" d="M7 65 C9 34 15 25 25 25 C37 25 38 42 40 64 C42 88 43 104 54 104 C67 104 64 80 76 65"/>
+            <path d="M90.9 40 A36 36 0 0 1 90.9 90 M106 25.4 A57 57 0 0 1 106 104.6"/>
+          </g>
+          <g transform="translate(130 0)">
+            <g stroke="currentColor">
+              <path d="M0 100 L27 30 L54 100 M10 76 H44"/>
+              <path transform="translate(68 0)" d="M0 52 V100 M0 32 V32.01"/>
+              <path transform="translate(88 0)" d="M0 52 V100 M0 74 C0 60 8 52 22 52"/>
+            </g>
+            <path transform="translate(128 0)" d="M0 30 V100 H26 A19 19 0 0 0 26 62 H0 M0 30 H22 A16 16 0 0 1 22 62"/>
+            <path transform="translate(189 0)" d="M0 52 V100 M0 74 C0 60 8 52 22 52"/>
+            <path transform="translate(225 0)" d="M0 52 V100 M0 32 V32.01"/>
+            <path transform="translate(243 0)" d="M48 30 V100 M48 76 A24 24 0 1 1 0 76 A24 24 0 1 1 48 76"/>
+            <path transform="translate(309 0)" d="M48 52 V102 C48 116 38 124 24 124 C15 124 8 121 4 116 M48 76 A24 24 0 1 1 0 76 A24 24 0 1 1 48 76"/>
+            <path transform="translate(375 0)" d="M0 76 H48 A24 24 0 1 0 41 93"/>
+          </g>
+        </svg>
+      </h1>
       <small id="ver"></small>
       <small id="verBuild" style="color:var(--text-faint)"></small>
       <a id="otaUpdateNotice" class="update-notice" href="#ota" data-tab="ota" hidden></a>
@@ -591,10 +665,11 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
               <span class="label"><span data-i18n="status.motorHours"></span></span>
               <span class="value" id="dashMhr">--</span>
             </div>
-            <div class="btn-group">
-              <button class="btn" onclick="ropCmd('start')" id="btnTherapy" style="font-size:11px;padding:6px 14px"><span data-i18n="common.therapy"></span></button>
-              <button class="btn" onclick="ropCmd('standby')" id="btnStandby" style="font-size:11px;padding:6px 14px"><span data-i18n="common.standby"></span></button>
-              <button class="btn" onclick="ropCmd('energy_save')" id="btnPwrSave" style="font-size:11px;padding:6px 14px"><span data-i18n="status.powerSave"></span></button>
+            <div class="btn-group device-actions">
+              <button class="btn" onclick="ropCmd('start')" id="btnTherapy"><span data-i18n="common.therapy"></span></button>
+              <button class="btn" onclick="ropCmd('standby')" id="btnStandby"><span data-i18n="common.standby"></span></button>
+              <button class="btn" onclick="ropCmd('energy_save')" id="btnPwrSave"><span data-i18n="status.powerSave"></span></button>
+              <button class="btn" onclick="toggleWarmup()" id="btnWarmup" disabled aria-pressed="false" data-i18n-title="status.warmupStart"><span data-i18n="status.warmup"></span></button>
             </div>
           </div>
 
@@ -784,7 +859,9 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
             <fieldset class="report-chart-actions" id="reportZoom">
               <button class="btn" id="reportPanLeft" disabled data-i18n-aria-label="report.panEarlier" data-i18n-title="report.panEarlier" onclick="panReportViewport(-1)">&larr;</button>
               <button class="btn" id="reportPanRight" disabled data-i18n-aria-label="report.panLater" data-i18n-title="report.panLater" onclick="panReportViewport(1)">&rarr;</button>
-              <button class="btn" data-i18n-aria-label="report.zoomIn" onclick="zoomReportViewport(0.5)">+</button><button class="btn" data-i18n-aria-label="report.zoomOut" onclick="zoomReportViewport(2)">-</button><button class="btn" onclick="resetReportViewport()" title="" data-i18n-title="report.resetZoom"><span data-i18n="common.reset"></span></button>
+              <button class="btn" data-i18n-aria-label="report.zoomIn" onclick="zoomReportViewport(0.5)">+</button><button class="btn" data-i18n-aria-label="report.zoomOut" onclick="zoomReportViewport(2)">-</button>
+              <button class="btn" onclick="resetReportViewport()" data-i18n-aria-label="report.resetZoom" data-i18n-title="report.resetZoom">&#8634;</button>
+              <button class="btn" id="reportClearPin" disabled onclick="setReportPin(null)" data-i18n-aria-label="report.clearPin" data-i18n-title="report.clearPin"><span id="reportPinTime">--:--:--</span><span aria-hidden="true">&times;</span></button>
             </fieldset>
           </div>
           <div class="report-chart-stack" id="reportChartStack">
@@ -864,7 +941,8 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
       <!-- INITIAL SETUP -->
       <div class="pane" id="p-setup">
         <div class="card">
-          <div class="card-header"><h3 id="setupTitle" tabindex="-1"><span data-i18n="setup.title"></span></h3><span id="setupProgress"></span></div>
+          <div class="card-header"><h3 id="setupTitle" tabindex="-1"><span data-i18n="setup.title"></span></h3><span id="setupProgress" aria-live="polite"></span></div>
+          <div id="setupTrack" aria-hidden="true"></div>
           <p id="setupNote" class="sync-note"></p>
           <div id="setupNetwork" hidden>
             <div class="sync-note" id="setupWifiStatus" aria-live="polite"></div>
@@ -873,17 +951,27 @@ a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
             <div class="sync-note"><span data-i18n="setup.keepNetworks"></span></div>
             <a id="setupWifiLink" class="btn" hidden></a>
           </div>
-          <div id="setupDevice" class="sync-note" aria-live="polite" hidden></div>
-          <div id="setupForms"></div>
+          <div id="setupDevice" class="sync-note" aria-live="polite" aria-atomic="true" hidden>
+            <div id="setupDeviceWarning" hidden>
+              <strong data-i18n="setup.deviceUnknown"></strong>
+              <span data-i18n="setup.deviceContinue"></span>
+            </div>
+            <div id="setupDeviceInfo" hidden></div>
+          </div>
+          <div id="setupExports" role="group" aria-labelledby="setupNote" hidden></div>
+          <div id="setupForms" oninput="setSetupTest(null)" onchange="setSetupTest(null)"></div>
+          <div id="setupTestPanel" hidden>
+            <button class="btn" id="setupTest" onclick="testSetupConnection()" data-i18n="setup.test"></button>
+            <span id="setupTestResult" role="status"></span>
+          </div>
           <div id="setupFinish" hidden>
-            <p><span data-i18n="setup.saved"></span></p>
             <div class="btn-row"><a class="btn btn-accent" href="/"><span data-i18n="setup.dashboard"></span></a><a class="btn" href="/#bluetooth"><span data-i18n="setup.oximetry"></span></a></div>
           </div>
           <div class="msg" id="setupMsg" role="status"></div>
           <div class="btn-row" id="setupActions">
             <button class="btn" id="setupBack" onclick="setupMove(-1)"><span data-i18n="common.back"></span></button>
-            <button class="btn" id="setupSkip" onclick="setupMove(1, true)"><span data-i18n="common.skip"></span></button>
             <button class="btn btn-accent" id="setupNext" onclick="setupMove(1)"><span data-i18n="common.next"></span></button>
+            <button class="btn" id="setupSkip" onclick="setupMove(1, true)"><span data-i18n="common.skip"></span></button>
             <button class="btn" onclick="showTab('device')"><span data-i18n="common.later"></span></button>
           </div>
         </div>
@@ -1418,7 +1506,9 @@ function initSSE() {
     if (setupActive() && setupStep === 'network') loadSetupWifi();
   });
   evtSrc.onerror = () => {
-    reportArchiveId = null;
+    delete lastStatus.warmup_action;
+    renderWarmup();
+    reportReconnect();
     resmedDisconnected();
     if (themeTarget === null) applyUiTheme('auto');
     exportsFresh = false;
@@ -1591,32 +1681,162 @@ function updateOxiChart(d) {
 let setupStep = 'network';
 let setupBusy = false;
 let setupWifiRead = null;
-const SETUP_STEPS = ['network', 'airsense', 'time', 'smb', 'sleephq', 'access'];
 
 function setupActive() {
   return document.getElementById('p-setup').classList.contains('active');
 }
 
+function setupSelections() {
+  return Array.from(document.getElementById('setupExports').querySelectorAll('input'))
+    .filter(input => input.checked).map(input => input.value);
+}
+
 function rememberSetup(step) {
-  try { sessionStorage.setItem('airbridge.setup', step); } catch(e) {}
+  const value = step === 'later' || step === 'done' ? step : JSON.stringify({step, exports:setupSelections()});
+  try { sessionStorage.setItem('airbridge.setup', value); } catch(e) {}
 }
 
 function setupSteps() {
-  return SETUP_STEPS.filter(id => configStorageSupported || (id !== 'smb' && id !== 'sleephq'));
+  const sync = configStorageSupported ? ['exports', ...setupSelections()] : [];
+  return ['network', 'airsense', 'time', ...sync, 'access'];
+}
+
+function setupHasForm() {
+  return setupStep !== 'airsense' && setupStep !== 'exports';
+}
+
+// Config and Sync keep the full sections, including scheduling and oximetry.
+function setupFieldKeys(destination) {
+  if (setupStep === 'access') return ['http_user', 'http_pass'];
+  if (!destination) return null;
+  const connection = ['smb_endpoint', 'smb_user', 'sleephq_client_id',
+    'nfs_host', 'nfs_export', 'nfs_dir', 'nfs_uid', 'nfs_gid'];
+  return destination.keys.filter(key => key === destination.id + '_enabled' ||
+    destination.secrets?.includes(key) || connection.includes(key));
+}
+
+function renderSetupProgress() {
+  const steps = setupSteps();
+  const index = steps.indexOf(setupStep);
+  rememberSetup(setupStep);
+  uiText(document.getElementById('setupProgress'), uiMessage('setup.progress', {step:index + 1, total:steps.length}));
+  const track = document.getElementById('setupTrack');
+  track.innerHTML = '';
+  steps.forEach((step, i) => {
+    const segment = document.createElement('span');
+    if (i <= index) segment.className = 'active';
+    track.appendChild(segment);
+  });
+}
+
+function restoreSetup() {
+  let saved;
+  try {
+    const value = sessionStorage.getItem('airbridge.setup');
+    // Older versions remembered only the step. Keep that destination reachable.
+    saved = value?.startsWith('{') ? JSON.parse(value) : {step:value, exports:[value]};
+  } catch(e) {}
+  const choices = document.getElementById('setupExports');
+  choices.innerHTML = '';
+  for (const section of CFG_SECTIONS) {
+    if (!configStorageSupported || !section.storage) continue;
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = section.id;
+    input.checked = Array.isArray(saved?.exports) && saved.exports.includes(section.id);
+    input.addEventListener('change', () => {
+      if (!input.checked) document.getElementById('setup-' + section.id)?.remove();
+      renderSetupProgress();
+    });
+    label.appendChild(input);
+    uiText(label.appendChild(document.createElement('span')), uiMessage('config.section.' + section.id, {}, section.label));
+    choices.appendChild(label);
+  }
+  setupStep = setupSteps().includes(saved?.step) ? saved.step : 'network';
 }
 
 function setupLock(busy) {
   setupBusy = busy;
   document.querySelectorAll('#setupActions button, #setupForms input, #setupForms select, #setupForms button, #setupNetwork input').forEach(button => { button.disabled = busy; });
-  document.getElementById('setupBack').disabled = busy || setupSteps().indexOf(setupStep) === 0;
+  document.getElementById('setupBack').disabled = busy || setupStep === 'network';
+  document.getElementById('setupTest').disabled = busy || !!setupTest;
+}
+
+function setSetupTest(attempt, message = '', tone = '') {
+  setupTest = attempt;
+  document.getElementById('setupTest').disabled = setupBusy || !!attempt;
+  const result = document.getElementById('setupTestResult');
+  result.className = tone;
+  uiText(result, message);
+}
+
+function renderSetupTest() {
+  if (!setupTest?.id) return;
+  const {destination, id} = setupTest;
+  if (!exportsFresh) {
+    setupTest.reconnecting = true;
+    setSetupTest(setupTest, uiMessage('sync.reconnecting'));
+    return;
+  }
+  const test = exportsSnapshot?.[destination]?.test;
+  if (test?.id !== id) {
+    // Older results can precede our first event. Once seen, only a new test
+    // or a reboot can replace the owner's latest result for this destination.
+    if (setupTest.seen || setupTest.reconnecting)
+      setSetupTest(null, uiMessage('setup.testUnavailable'), 'err');
+    return;
+  }
+  if (test.state === 'passed') {
+    setSetupTest(null, uiMessage('setup.testPassed'), 'ok');
+  } else if (test.state === 'failed') {
+    setSetupTest(null, test.error ? uiError(test.error) : uiMessage('sync.checkFailed'), 'err');
+  } else {
+    setupTest.seen = true;
+    setSetupTest(setupTest, uiMessage('sync.checking'));
+  }
+}
+
+async function testSetupConnection() {
+  if (setupBusy || setupTest || document.getElementById('setupTestPanel').hidden) return;
+  const root = document.getElementById('setup-' + setupStep);
+  const attempt = {destination:setupStep, id:0};
+  setSetupTest(attempt, uiMessage('sync.checking'));
+  try {
+    const response = await api('/api/export/' + attempt.destination + '?action=test', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(collectConfigChanges(root, true))
+    });
+    const data = response && await response.json();
+    if (attempt !== setupTest) return;
+    if (!response?.ok || !data?.ok || !Number.isInteger(data.id) || data.id <= 0) {
+      const error = data?.error;
+      const reason = error === 'not_configured' ? uiMessage('setup.' + attempt.destination + '.required') :
+        error ? uiError(error) : uiMessage('setup.testUnavailable');
+      setSetupTest(null, reason, 'err');
+      return;
+    }
+    attempt.id = data.id;
+    // The matching exports event can arrive before the POST response.
+    renderSetupTest();
+  } catch(e) {
+    if (attempt === setupTest) setSetupTest(null, uiMessage('setup.testUnavailable'), 'err');
+  }
 }
 
 function renderSetupDevice() {
-  const el = document.getElementById('setupDevice');
-  const state = lastStatus.system;
-  const identity = [lastStatus.pna, lastStatus.srn].filter(Boolean).join(' | ');
-  uiText(el, uiMessage(!state || state === 'ERROR' ? 'setup.deviceUnknown' : 'setup.deviceStatus',
-    {state:uiMessage('state.' + state, {}, state), identity}));
+  if (document.getElementById('setupDevice').hidden) return;
+  const {system, rop, pna, srn} = lastStatus;
+  // The arbiter starts in IDLE before the first ROP response.
+  const missing = !system || system === 'ERROR' || (system === 'IDLE' && rop < 0);
+  const info = document.getElementById('setupDeviceInfo');
+  document.getElementById('setupDeviceWarning').hidden = !missing;
+  info.hidden = missing;
+  if (missing) return;
+
+  const state = uiMessage('state.' + system, {}, system);
+  const status = pna ? uiMessage('setup.deviceStatus', {model:pna.replace(/_/g, ' '), state}) : state;
+  uiText(info, srn ? uiMessage('setup.deviceSerial', {status, srn}) : status);
 }
 
 function setupNetworkSelected() {
@@ -1654,21 +1874,24 @@ async function loadSetupWifi() {
 async function renderSetup() {
   setupLock(true);
   try {
-    const steps = setupSteps();
-    const index = steps.indexOf(setupStep);
-    rememberSetup(setupStep);
-    uiText(document.getElementById('setupTitle'), uiMessage('setup.' + setupStep + '.title'));
-    uiText(document.getElementById('setupProgress'), uiMessage('setup.progress', {step:index + 1, total:steps.length}));
-    uiText(document.getElementById('setupNote'), uiMessage('setup.' + setupStep + '.note'));
+    setSetupTest(null);
+    document.getElementById('setupTestPanel').hidden = true;
+    renderSetupProgress();
+    const destination = CFG_SECTIONS.find(section => section.storage && section.id === setupStep);
+    const noteKey = 'setup.' + setupStep + '.note';
+    uiText(document.getElementById('setupTitle'), uiMessage(destination ? 'config.section.' + setupStep : 'setup.' + setupStep + '.title'));
+    uiText(document.getElementById('setupNote'), UI_CATALOGS.en[noteKey] ? uiMessage(noteKey) : '');
     document.getElementById('setupNetwork').hidden = setupStep !== 'network';
     document.getElementById('setupDevice').hidden = setupStep !== 'airsense';
-    uiText(document.getElementById('setupNext'), uiMessage(setupStep === 'access' ? 'setup.finish' : 'setup.saveNext'));
-    uiText(document.getElementById('setupSkip'), uiMessage(setupStep === 'access' ? 'setup.keepAccess' : 'common.skip'));
+    document.getElementById('setupExports').hidden = setupStep !== 'exports';
+    document.getElementById('setupSkip').hidden = !setupHasForm();
+    uiText(document.getElementById('setupNext'), uiMessage(!setupHasForm() ? 'common.next' :
+      setupStep === 'access' ? 'setup.finish' : 'setup.saveNext'));
     uiText(document.getElementById('setupMsg'), '');
     document.getElementById('setupMsg').className = 'msg';
     const forms = document.getElementById('setupForms');
     Array.from(forms.children).forEach(root => { root.hidden = true; });
-    if (setupStep !== 'airsense') {
+    if (setupHasForm()) {
       let root = document.getElementById('setup-' + setupStep);
       if (!root) {
         root = document.createElement('div');
@@ -1678,7 +1901,9 @@ async function renderSetup() {
       }
       root.hidden = false;
       if (!root.children.length || root.dataset.stale === '1')
-        await loadConfigFields(root, setupStep, 'setupMsg');
+        await loadConfigFields(root, setupStep, 'setupMsg', setupFieldKeys(destination));
+      if (destination && root.children.length && root.dataset.stale !== '1')
+        document.getElementById('setupTestPanel').hidden = false;
       if (setupStep === 'network') {
         const mode = root.querySelector('[data-key="wifi_mode"]');
         if (mode) {
@@ -1688,7 +1913,7 @@ async function renderSetup() {
         }
         await loadSetupWifi();
       }
-    } else renderSetupDevice();
+    } else if (setupStep === 'airsense') renderSetupDevice();
     document.getElementById('setupTitle').focus();
   } finally { setupLock(false); }
 }
@@ -1698,8 +1923,6 @@ async function startSetup() {
   showTab('setup');
   document.getElementById('setupActions').hidden = false;
   document.getElementById('setupFinish').hidden = true;
-  let stored;
-  try { stored = sessionStorage.getItem('airbridge.setup'); } catch(e) {}
   if (!Object.hasOwn(lastStatus, 'onboarding_complete')) {
     setupLock(true);
     const status = await loadStatus();
@@ -1712,7 +1935,7 @@ async function startSetup() {
     }
   }
   configStorageSupported = lastStatus.sd !== 'unsupported' && !!lastStatus.sd;
-  setupStep = setupSteps().includes(stored) ? stored : 'network';
+  restoreSetup();
   await renderSetup();
 }
 
@@ -1722,7 +1945,7 @@ async function setupMove(direction, skip = false) {
   try {
     const root = document.getElementById('setup-' + setupStep);
     if (direction > 0) {
-      if (!skip && setupStep !== 'airsense') {
+      if (!skip && setupHasForm()) {
         if (!root || !root.children.length) {
           await renderSetup();
           return;
@@ -1758,7 +1981,10 @@ async function setupMove(direction, skip = false) {
         document.getElementById('setupForms').innerHTML = '';
         document.getElementById('setupActions').hidden = true;
         document.getElementById('setupFinish').hidden = false;
-        uiText(document.getElementById('setupNote'), uiMessage(Object.keys(changes).length ? 'setup.credentials' : 'setup.complete'));
+        const title = document.getElementById('setupTitle');
+        uiText(title, uiMessage('setup.complete'));
+        uiText(document.getElementById('setupNote'), Object.keys(changes).length ? uiMessage('setup.credentials') : '');
+        title.focus();
         return;
       }
       if (skip && root) root.innerHTML = '';
@@ -1783,6 +2009,7 @@ const tabNames = ['status','report','sync','clinical','bluetooth','console','sto
 function showTab(id, folder) {
   if (setupBusy) return;
   if (id !== 'setup' && setupActive()) {
+    setSetupTest(null);
     rememberSetup('later');
     document.getElementById('setupForms').innerHTML = '';
     document.getElementById('setupPass').value = '';
@@ -1946,6 +2173,7 @@ function renderStatus(d) {
       if (b) b.className = (ropBtns[d.rop] === id) ? 'btn btn-accent' : 'btn';
     });
   }
+  if (d.warmup_action !== undefined) renderWarmup();
   el = document.getElementById('dashEspTime');
   if (el && d.esp_time !== undefined) uiText(el, uiClockMessage(d.esp_time));
   el = document.getElementById('dashResmedTime');
@@ -1975,11 +2203,49 @@ function loadStatus() {
   return statusRead;
 }
 
+function postDeviceCmd(cmd) {
+  return api('/api/cmd', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd})});
+}
+
 async function ropCmd(action) {
   const cmds = {start:'P S #ROP 0001',standby:'P S #ROP 0000',energy_save:'P S #ROP 0003'};
   try {
-    await api('/api/cmd', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd:cmds[action]})});
+    await postDeviceCmd(cmds[action]);
   } catch(e) { console.error(e); }
+}
+
+let warmupPending = false;
+function warmupAction() {
+  if (evtSrc?.readyState !== EventSource.OPEN) return null;
+  const action = lastStatus.warmup_action;
+  return action === 'start' || action === 'stop' ? action : null;
+}
+
+function renderWarmup() {
+  const button = document.getElementById('btnWarmup');
+  const action = warmupAction();
+  const active = action === 'stop';
+  button.disabled = warmupPending || !action;
+  button.className = active ? 'btn btn-accent' : 'btn';
+  button.setAttribute('aria-pressed', String(active));
+  uiText(button, uiMessage(active ? 'status.warmupStop' : 'status.warmupStart'), 'title');
+}
+
+async function toggleWarmup() {
+  const action = warmupAction();
+  if (warmupPending || !action) return;
+  warmupPending = true;
+  renderWarmup();
+  try {
+    const r = await postDeviceCmd(action === 'start' ? 'P S #WUP 0001' : 'P S #WUP 0000');
+    if (!r || (r.ok && (await r.json()).ok === true)) return;
+  } catch(e) {
+    console.error(e);
+  } finally {
+    warmupPending = false;
+    renderWarmup();
+  }
+  showMsg(null, uiMessage('status.warmupFailed'), 'err');
 }
 
 async function timeAction(action) {
@@ -1995,7 +2261,7 @@ let reportGeneration = 0;
 let reportController = null, reportJobs = null, reportPublishedSource = null, reportPublishedAvailable = null;
 let reportDataRevision = null, reportArtifactRevision = null, reportDataEpoch = 0, reportLoading = false, reportDirty = false, reportRefreshQueued = false;
 const reportReads = {};
-let reportArchiveRevision = 0, reportArchiveId = null;
+let reportArchiveRevision = 0, reportArchiveId = null, reportAwaitingStatus = false;
 const reportCalendar = {days:[], month:null, yearView:false, boot:null, full:null, cache:null, publicationsChanged:false, epoch:0};
 const reportIndexCacheKey = 'current-index-tiles2';
 const reportPeriodDays = [1,7,30,90,180,365];
@@ -2046,10 +2312,11 @@ async function reportDatabase() {
 }
 
 function reportRememberBinary(key,value) {
-  const bytes = value instanceof ArrayBuffer ? value.byteLength : JSON.stringify(value).length*2;
   const previous = reportBinary.ram.get(key);
   reportBinary.bytes -= previous?.bytes || 0;
   reportBinary.ram.delete(key);
+  if (value === null) return 0;
+  const bytes = value instanceof ArrayBuffer ? value.byteLength : JSON.stringify(value).length*2;
   if (bytes <= 32*1024*1024) {
     reportBinary.ram.set(key,{value,bytes}); reportBinary.bytes += bytes;
   }
@@ -2087,7 +2354,13 @@ async function reportStoreBinary(key,value) {
         const accounting = tx.objectStore('accounting'), request = accounting.get('size');
         request.onsuccess = () => {
           let total = (request.result?.bytes || 0) - (old.result?.bytes || 0) + bytes;
-          let count = (request.result?.count || 0) + (old.result ? 0 : 1);
+          let count = (request.result?.count || 0) - (old.result ? 1 : 0);
+          if (value === null) {
+            entries.delete(key);
+            accounting.put({bytes:total,count},'size');
+            return;
+          }
+          count++;
           entries.put({key,value,bytes,updated:Date.now()});
           const cursor = entries.index('updated').openCursor();
           cursor.onsuccess = () => {
@@ -2157,17 +2430,12 @@ async function reportCachedParts(prefix, extent, missing, decode) {
   if (!db) return cache;
   // Discover cached extents by key, without loading unrelated bodies.
   const keys = await new Promise(resolve => {
-    const found = [];
     try {
-      const cursor = db.transaction('entries').objectStore('entries')
-        .openKeyCursor(IDBKeyRange.bound(prefix,prefix+'\uffff'));
-      cursor.onsuccess = () => {
-        const row = cursor.result;
-        if (!row) { resolve(found); return; }
-        found.push(row.primaryKey); row.continue();
-      };
-      cursor.onerror = () => resolve(found);
-    } catch { resolve(found); }
+      const request = db.transaction('entries').objectStore('entries')
+        .getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff'));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve([]);
+    } catch { resolve([]); }
   });
   for (const key of keys) {
     if (!cache.gaps.length) break;
@@ -2243,6 +2511,11 @@ function reportRangeTransfer(owner, needed, batch) {
     }};
 }
 
+function reportPendingRanges(prefix,missing) {
+  return [...reportBinary.flights.values()].filter(f=>!f.signal?.aborted && f.prefix.startsWith(prefix)
+    && missing.some(gap=>f.ranges.some(part=>part.first<=gap.last && part.last>=gap.first)));
+}
+
 async function reportRangeRead(prefix,batch,owner,needed,read) {
   const key = prefix+batch.map(range => range.first+'-'+range.last).join(',');
   const prior = reportBinary.flights.get(key);
@@ -2288,7 +2561,7 @@ function reportFetchArtifact(dataset,artifact,document,owner,needed,prefix,batch
   });
 }
 
-async function reportArtifactRanges(dataset, artifact, document, owner, requested, needed) {
+async function reportArtifactRanges(dataset, artifact, document, owner, requested, needed, decode) {
   if (!/^[a-f0-9]{64}$/.test(artifact.digest) || !Number.isInteger(artifact.bytes) || artifact.bytes <= 0)
     throw new Error('Invalid artifact identity');
   for (const {first,last} of requested) {
@@ -2304,8 +2577,7 @@ async function reportArtifactRanges(dataset, artifact, document, owner, requeste
     if (!missing.length) break;
     if (owner?.aborted) throw new DOMException('Aborted','AbortError');
     if (lastStatus.report_available === false) throw new Error('report_range_not_cached');
-    const prior = [...reportBinary.flights.values()].find(flight => flight.prefix === prefix && !flight.signal?.aborted
-      && missing.some(gap => flight.ranges.some(part => part.first <= gap.last && part.last >= gap.first)));
+    const [prior] = reportPendingRanges(prefix,missing);
     if (prior) {
       try { parts.push(...await prior.promise); }
       catch (error) { if (error.name !== 'AbortError' || owner?.aborted) throw error; }
@@ -2319,7 +2591,7 @@ async function reportArtifactRanges(dataset, artifact, document, owner, requeste
     }
     parts.push(...await reportFetchArtifact(dataset,artifact,document,owner,needed,prefix,batch));
   }
-  return requested.map(({first,last}) => {
+  const buffers = requested.map(({first,last}) => {
     const whole = parts.find(part => part.first <= first && part.last >= last);
     if (whole) return whole.first === first && whole.last === last ? whole.buffer : whole.buffer.slice(first-whole.first,last-whole.first+1);
     const out = new Uint8Array(last-first+1);
@@ -2329,15 +2601,30 @@ async function reportArtifactRanges(dataset, artifact, document, owner, requeste
     }
     return out.buffer;
   });
+  if (decode) for (const [i,buffer] of buffers.entries()) {
+    try { buffers[i]=decode(buffer,artifact.bytes); }
+    catch (error) {
+      // Discard only the extents supplying the rejected document, header or cell.
+      const range=requested[i];
+      const first=range.first+(error.cellOffset ?? 0);
+      const last=error.cellWidth ? first+error.cellWidth-1 : range.last;
+      for (const part of parts) if (part.first<=last && part.last>=first)
+        await reportStoreBinary(prefix+part.first+'-'+part.last,null);
+      throw error;
+    }
+  }
+  return buffers;
 }
 
-async function reportArtifactBytes(dataset, artifact, document, signal, first = null, last = null, needed = null) {
+async function reportArtifactBytes(dataset, artifact, document, signal, first = null, last = null, needed = null, decode = null) {
   const buffers = await reportArtifactRanges(dataset,artifact,document,signal,
-    [{first:first ?? 0,last:first === null ? artifact.bytes-1 : last}],needed);
+    [{first:first ?? 0,last:first === null ? artifact.bytes-1 : last}],needed,decode);
   return buffers[0];
 }
 
 const reportSignalIds = ['Flow','Press','EprPress','MaskPress','Leak','MinVent','RespRate','TidVol','SpO2','Pulse','FlowLim','Snore','TgtVent','Ti','IERatio','AlvMinVent'];
+// BRP pressure shares a chart with the PLD mean, but never its cached bytes.
+const reportWindowIds = [...reportSignalIds,'MaskPress40'];
 function decodeReportMetadata(buffer, bytes) {
   const view = new DataView(buffer), text = new TextDecoder();
   if (buffer.byteLength < 64 || text.decode(new Uint8Array(buffer,0,8)) !== 'ABTILE02'
@@ -2420,18 +2707,18 @@ async function reportArtifactTracks(manifest, artifact, signal, view, px) {
     const factor=reportLevelFactor((session.end_ms-session.start_ms)/40,px);
     const key='flow:'+dataset+':'+artifact.digest+':'+factor;
     const saved=await reportCachedBinary(key);
-    if (saved) tracks=decodeReportFlow(saved,artifact.bytes,factor,key);
-    else if (reportBinary.flights.has(key) || view[0]<=session.start_ms && view[1]>=session.end_ms) {
+    if (saved) {
+      try { tracks=decodeReportFlow(saved,artifact.bytes,factor,key); }
+      catch (error) { await reportStoreBinary(key,null); throw error; }
+    } else if (reportBinary.flights.has(key) || view[0]<=session.start_ms && view[1]>=session.end_ms) {
       const full=await reportCachedBinary('bytes:'+dataset+':'+artifact.digest+':0-'+(artifact.bytes-1));
-      if (full?.byteLength===artifact.bytes) tracks=decodeReportMetadata(full,artifact.bytes);
-      else if (lastStatus.report_available!==false)
+      if (full?.byteLength!==artifact.bytes && lastStatus.report_available!==false)
         tracks=await reportFetchArtifact(dataset,artifact,false,signal,needed,key,[],factor);
     }
   }
   if (!tracks) {
-    const first=await reportArtifactBytes(dataset,artifact,false,signal,0,
-      artifact.bytes<=128*1024 ? artifact.bytes-1 : Math.min(artifact.bytes,4672)-1,needed);
-    tracks=decodeReportMetadata(first,artifact.bytes);
+    tracks=await reportArtifactBytes(dataset,artifact,false,signal,0,
+      (artifact.bytes<=128*1024 ? artifact.bytes : 4672)-1,needed,decodeReportMetadata);
   }
   reportTrackHeaders.set(artifact,tracks);
   return tracks;
@@ -2477,7 +2764,7 @@ function reportTrackRead(manifest, tracks, visible, range, px) {
 async function reportArtifactTrackBlocks(manifest, artifact, tracks, visible, range, px, signal) {
   const read = reportTrackRead(manifest,tracks,visible,range,px);
   if (!read) return [];
-  const {plans,closure,rec,before,base,first,last} = read;
+  const {plans,first,last} = read;
   const needed = (view,batch) => {
     if (reportPlot.summary?.artifact_manifest !== manifest || reportPlot.hiddenSessions.has(artifact.session)) return false;
     const coarse = visible.filter(t=>reportTrackVisible(t) && !reportExactTrack(t,view,px));
@@ -2486,7 +2773,18 @@ async function reportArtifactTrackBlocks(manifest, artifact, tracks, visible, ra
   };
   const key=plans[0].level.cacheKey;
   const packed=key && await reportCachedBinary(key);
-  const bytes=new DataView(packed || await reportArtifactBytes(manifest.dataset,artifact,false,signal,first,last,needed));
+  if (!packed) return reportArtifactBytes(manifest.dataset,artifact,false,signal,first,last,needed,
+    buffer=>decodeReportCells(read,tracks,buffer,false));
+  try { return decodeReportCells(read,tracks,packed,true); }
+  catch (error) {
+    reportTrackHeaders.delete(artifact);
+    await reportStoreBinary(key,null);
+    throw error;
+  }
+}
+
+function decodeReportCells(read,tracks,buffer,packed) {
+  const {plans,closure,rec,before,base}=read, bytes=new DataView(buffer);
   for (const p of plans) {
     const {track,level,first,last}=p, levels=track.levels, points=[];
     let priorRecord=-1, start=0;
@@ -2512,7 +2810,8 @@ async function reportArtifactTrackBlocks(manifest, artifact, tracks, visible, ra
       const low=bytes.getInt16(at,true), high=bytes.getInt16(at+2,true);
       const n=level.width===5 ? bytes.getUint8(at+4) : level.width===6 ? bytes.getUint16(at+4,true) : bytes.getUint32(at+4,true);
       const expected=Math.min(level.factor,track.samples-i*level.factor);
-      if (n>expected || (n && low>high)) throw new Error('Invalid artifact cell');
+      if (n>expected || (n && low>high))
+        throw Object.assign(new Error('Invalid artifact cell'),{cellOffset:at,cellWidth:level.width});
       points.push(n ? [low*track.scale+track.bias,high*track.scale+track.bias,n,expected] : null);
     }
     p.segment={from_ms:track.origin+first*p.step,step_ms:p.step,raw:false,
@@ -2521,37 +2820,85 @@ async function reportArtifactTrackBlocks(manifest, artifact, tracks, visible, ra
   return plans;
 }
 
-function reportPldChannel(id) {
-  return id!=='Flow' && !reportOxiFields.some(([key])=>key===id);
+function reportBrpChannel(id) {
+  return id==='Flow' || id==='MaskPress40';
 }
 
-function reportExactTrack(track, view, px) {
-  const span = view[1]-view[0], full = reportPlot.full;
+function reportPldChannel(id) {
+  return !reportBrpChannel(id) && !reportOxiFields.some(([key])=>key===id);
+}
+
+const reportBrpDetailMs=30*60*1000;
+function reportExactTrack(track, view, px, span=view[1]-view[0]) {
+  const full = reportPlot.full;
   // Even the finest Flow cells span 1.28 s and lose the shape of each breath.
-  const detail = track.id==='Flow' ? span<=30*60*1000 : span/track.step<=Math.min(4096,px*2);
+  const detail = reportBrpChannel(track.id) ? span<=reportBrpDetailMs : span/track.step<=Math.min(4096,px*2);
   return full && span < full[1]-full[0] && detail
     && view[1]>track.origin && view[0]<track.origin+track.samples*track.step;
 }
 
+// Each block restarts with a literal EDF word. Int16Array wraps differences
+// at the signed boundary, exactly like the recorder's 16-bit words.
+function decodeReportDelta8(view,pos,limit,words) {
+  if (pos+2>limit) return -1;
+  words[0]=view.getInt16(pos,true);
+  pos+=2;
+  for (let i=1;i<words.length;) {
+    if (pos>=limit) return -1;
+    const delta=view.getInt8(pos++);
+    if (delta===-128) {
+      if (pos+2>limit) return -1;
+      words[i++]=view.getInt16(pos,true);
+      pos+=2;
+    } else if (delta===-127) {
+      if (pos>=limit) return -1;
+      const end=i+view.getUint8(pos++)+3;
+      if (end>words.length) return -1;
+      words.fill(words[i-1],i,end);
+      i=end;
+    } else {
+      words[i]=words[i-1]+delta;
+      ++i;
+    }
+  }
+  return pos;
+}
+
 function decodeReportWindow(raw, manifest, channels, exact) {
-  if (!(raw instanceof ArrayBuffer) || raw.byteLength<48) return null;
+  if (!(raw instanceof ArrayBuffer) || raw.byteLength<50) return null;
   const bytes=new Uint8Array(raw), view=new DataView(raw), limit=bytes.length-4;
-  const identity=Array.from(bytes.subarray(12,44),b=>b.toString(16).padStart(2,'0')).join('');
-  if (new TextDecoder().decode(bytes.subarray(0,8))!=='ABWIN001' || view.getUint16(8,true)!==manifest.day ||
-      view.getUint16(10,true)!==channels || identity!==manifest.identity) return null;
+  const windowKey=Array.from(bytes.subarray(14,46),b=>b.toString(16).padStart(2,'0')).join('');
+  if (new TextDecoder().decode(bytes.subarray(0,8))!=='ABWIN002' || view.getUint16(8,true)!==manifest.day ||
+      view.getUint32(10,true)!==channels || windowKey!==manifest.window_key) return null;
   const blocks=[];
-  let total=0;
-  for (let pos=44; pos<limit;) {
+  let total=0, pressureSession, pressure;
+  for (let pos=46; pos<limit;) {
     if (limit-pos<8) return null;
-    const session=view.getUint16(pos,true), id=bytes[pos+2], count=bytes[pos+3], first=view.getUint32(pos+4,true);
-    const bitmap=pos+8, payload=bitmap+Math.ceil(count/8);
-    pos=payload+count*2;
+    const session=view.getUint16(pos,true), tag=bytes[pos+2], id=tag & 127;
+    const count=bytes[pos+3], first=view.getUint32(pos+4,true);
     total+=count;
-    if (!count || id>=16 || !(channels & (1<<id)) || pos>limit || total>32768) return null;
-    const key=session+':'+id, track=exact.get(key);
+    if (!count || id>=reportWindowIds.length || !(channels & (1<<id)) || total>32768) return null;
+    const key=session+':'+id;
+    let track=exact.get(key);
+    pos+=8;
+    if (reportWindowIds[id]==='MaskPress40') {
+      if (pressureSession!==session) {
+        if (pos+16>limit) return null;
+        const scale=view.getFloat64(pos,true), bias=view.getFloat64(pos+8,true);
+        if (!scale || !Number.isFinite(scale) || !Number.isFinite(bias)) return null;
+        pressure=track && {...track,scale,bias};
+        pressureSession=session;
+        pos+=16;
+      }
+      track=pressure;
+    }
+    const bitmap=pos, payload=bitmap+Math.ceil(count/8);
+    const words=tag & 128 ? new Int16Array(count) : null;
+    pos=words ? decodeReportDelta8(view,payload,limit,words) : payload+2*count;
+    if (pos<0 || pos>limit || (words && pos-payload>=2*count)) return null;
     if (!track) continue;
     if (first+count>track.samples) return null;
-    blocks.push({key,track,first,count,bitmap,payload});
+    blocks.push({key,session,track,first,count,bitmap,payload,words});
   }
   return total===view.getUint32(limit,true) ? {blocks,view,bytes} : null;
 }
@@ -2561,7 +2908,7 @@ async function reportWindowPlan(prefix, mask, bounds, signals, decode) {
     const match=/^(\d+):(\d+):(\d+)$/.exec(suffix);
     if (!match) return null;
     const [,channels,from,to]=match.map(Number);
-    if (!(channels & mask) || channels>65535 || !Number.isSafeInteger(from) ||
+    if (!(channels & mask) || channels>=(1<<reportWindowIds.length) || !Number.isSafeInteger(from) ||
         !Number.isSafeInteger(to) || to<=from || to-from>86400000) return null;
     return {mask:channels,first:from,last:to-1};
   };
@@ -2583,7 +2930,13 @@ async function reportWindowPlan(prefix, mask, bounds, signals, decode) {
     return [...gaps.values()];
   };
   const cache=await reportCachedParts(prefix,extent,missing,decode);
-  if (cache.gaps.length) cache.refresh();
+  if (cache.gaps.length) {
+    // The new viewport may need only part of a retained prefetch. Plan
+    // its gaps after that window has reached RAM, even if the bounds differ.
+    const retained=reportPendingRanges(prefix,cache.gaps);
+    if (retained.length) await Promise.allSettled(retained.map(f=>f.promise));
+    cache.refresh();
+  }
   const plan=[...cache.parts];
   for (const gap of cache.gaps) {
     const ids=[...signals.keys()].filter(id=>signals.get(id).bit & gap.mask);
@@ -2591,7 +2944,7 @@ async function reportWindowPlan(prefix, mask, bounds, signals, decode) {
     const rate=ids.reduce((sum,id)=>sum+signals.get(id).rate,0);
     // Short sessions can be hours apart. Reserve one boundary sample per signal.
     let span=samples<=32768 ? 86400000 : Math.min(86400000,Math.floor((32768-ids.length)/rate));
-    const block=ids.includes('Flow') && signals.get('Flow').block;
+    const block=signals.get(ids.find(reportBrpChannel))?.block;
     if (Number.isSafeInteger(block) && block>0 && span>=block) span-=span%block;
     for (let first=gap.first; first<=gap.last; first+=span) {
       const last=Math.min(gap.last,first+span-1);
@@ -2604,14 +2957,14 @@ async function reportWindowPlan(prefix, mask, bounds, signals, decode) {
 }
 
 // RAW windows share the device's 32768-sample budget across signals and sessions.
-async function reportRawSegments(manifest, exact, mask, request, signal) {
+async function reportRawSegments(manifest, exact, mask, request, signal, failed) {
   const segments = new Map(), signals = new Map(), tails = new Map();
   const visible=[Math.max(0,Math.floor(request.view[0])),Math.ceil(request.view[1])];
   const bounds={first:Infinity,last:-Infinity};
   for (const track of exact.values()) {
     segments.set(track.id,[]);
     if (!signals.has(track.id))
-      signals.set(track.id,{bit:1<<reportSignalIds.indexOf(track.id),samples:0,rate:0,visible:[]});
+      signals.set(track.id,{bit:1<<reportWindowIds.indexOf(track.id),samples:0,rate:0,visible:[]});
     const channel=signals.get(track.id);
     channel.samples+=track.samples;
     channel.rate=Math.max(channel.rate,1/track.step);
@@ -2623,29 +2976,31 @@ async function reportRawSegments(manifest, exact, mask, request, signal) {
     const end=Math.min(track.samples*track.step,Math.ceil((visible[1]-track.origin)/block)*block);
     bounds.first=Math.min(bounds.first,Math.floor(track.origin+first));
     bounds.last=Math.max(bounds.last,Math.ceil(track.origin+end)-1);
-    if (track.id==='Flow') channel.block=block;
+    if (reportBrpChannel(track.id)) channel.block=block;
   }
-  const prefix='edf-window1:'+manifest.dataset+':'+manifest.identity+':';
+  if (!/^[a-f0-9]{64}$/.test(manifest.window_key)) throw new Error('report_range_not_cached');
+  const prefix='edf-window2:'+manifest.dataset+':'+manifest.window_key+':';
   const plan=await reportWindowPlan(prefix,mask,bounds,signals,
     (range,raw)=>decodeReportWindow(raw,manifest,range.mask,exact));
   if (signal.aborted) throw new DOMException('Aborted','AbortError');
 
   function append({blocks,view,bytes}) {
-    for (const {key,track,first,count,bitmap,payload} of blocks) {
+    if (request.prefetchSpan) return;
+    for (const {key,session,track,first,count,bitmap,payload,words} of blocks) {
       let tail = tails.get(key);
       // Old windows can overlap. Clip by native index before joining the runs.
       const start=Math.max(first,tail?.next ?? 0,Math.ceil((visible[0]-track.origin)/track.step));
       const end=Math.min(first+count,Math.ceil((visible[1]-track.origin)/track.step));
       if (end<=start) continue;
       if (!tail || tail.next !== start) {
-        const segment = {from_ms:track.origin+start*track.step, step_ms:track.step, raw:true, points:[]};
+        const segment = {session,from_ms:track.origin+start*track.step, step_ms:track.step, raw:true, points:[]};
         segments.get(track.id).push(segment);
         tail = {segment, next:start};
         tails.set(key,tail);
       }
       for (let i=start-first; i<end-first; ++i) {
         const valid=bytes[bitmap+(i>>3)] & (1<<(i&7));
-        const scaled=view.getInt16(payload+2*i,true)*track.scale+track.bias;
+        const scaled=(words ? words[i] : view.getInt16(payload+2*i,true))*track.scale+track.bias;
         tail.segment.points.push(valid ? [scaled,scaled,1,1] : null);
       }
       tail.next = end;
@@ -2658,7 +3013,7 @@ async function reportRawSegments(manifest, exact, mask, request, signal) {
     const to=last+1;
     const controller=new AbortController();
     const detach=forwardAbort(signal,controller);
-    const needed=view=>{
+    const overlaps=view=>{
       if (view[0]>=to || view[1]<=from || reportPlot.summary?.artifact_manifest!==manifest) return false;
       for (const track of exact.values()) {
         if ((channels & signals.get(track.id).bit) && reportTrackVisible(track) &&
@@ -2667,6 +3022,9 @@ async function reportRawSegments(manifest, exact, mask, request, signal) {
       }
       return false;
     };
+    // A quick second pan can still need this read just beyond the visible edge.
+    const needed=view=>overlaps(view) || (request.prefetchSpan===view[1]-view[0] &&
+      reportPrefetchViews(view).some(overlaps));
     const query='action=window&day='+manifest.day+'&channels='+channels+'&from_ms='+from+'&to_ms='+to;
     const revision=reportPlot.summary.data_revision ?? lastStatus.report_data_revision;
     const flight=reportRangeRead(prefix+channels+':',[{first:from,last}],controller.signal,needed,async owner=>{
@@ -2697,7 +3055,13 @@ async function reportRawSegments(manifest, exact, mask, request, signal) {
         throw new DOMException('Aborted','AbortError');
       }
       if (!data.error) { append(data); continue; }
-      if (data.error.message!=='window_too_large' || part.first===part.last) throw data.error;
+      if (data.error.message!=='window_too_large' || part.first===part.last) {
+        if (!failed || data.error.name==='AbortError') throw data.error;
+        // A missing span affects just its requested signals. The next valid
+        // block starts a separate segment if the native indices have a gap.
+        for (const [id,channel] of signals) if (part.mask & channel.bit) failed.set(id,data.error);
+        continue;
+      }
       // Overlapping sessions can exceed the budget. Split only the rejected
       // range, keeping a lookahead that finished before the rejection.
       if (next) {
@@ -2716,11 +3080,11 @@ async function reportRawSegments(manifest, exact, mask, request, signal) {
   return segments;
 }
 
-async function reportArtifactSeries(request, px, signal, publish) {
+async function reportArtifactSeries(request, px, signal, preview) {
   const manifest = reportPlot.summary.artifact_manifest;
   const candidate = request.retry && reportPlot.series;
-  const previous = candidate?.complete && candidate.from_ms === request.view[0] && candidate.to_ms === request.view[1]
-    && candidate.excluded === request.excluded ? candidate : null;
+  const previous = candidate?.complete && !candidate.tileError && candidate.excluded === request.excluded
+    && candidate.from_ms === request.view[0] && candidate.to_ms === request.view[1] ? candidate : null;
   const wanted = id => !previous || request.retry.has(id);
   const visibleAtStart = new Set(reportSignalIds.filter(id=>reportTrackVisible({id})));
   const data = {from_ms:request.view[0],to_ms:request.view[1],requested_from_ms:request.view[0],requested_to_ms:request.view[1],
@@ -2737,12 +3101,11 @@ async function reportArtifactSeries(request, px, signal, publish) {
   data.eventsLoading = wanted('Events') && !!manifest.event_groups?.length;
   const exact = new Map();
   const full = reportPlot.fullSeries;
+  const overview = full?.complete && !full.tileError && full.excluded===request.excluded &&
+    full.from_ms<=request.view[0] && full.to_ms>=request.view[1] ? full.channels : [];
   const reusable = new Map();
-  if (full?.complete && full.excluded===request.excluded && full.from_ms<=request.view[0] && full.to_ms>=request.view[1]) {
-    for (const c of full.channels) {
-      if (c.loaded && c.segments.length && c.segments.every(s=>s.raw)) reusable.set(c.id,c.segments);
-    }
-  }
+  for (const c of overview)
+    if (c.loaded && c.segments.length && c.segments.every(s=>s.raw)) reusable.set(c.id,c.segments);
   let mask=0;
   const artifacts = manifest.artifacts.filter(a=>!reportPlot.hiddenSessions.has(a.session));
   // StorageBrowser admits two reads. Keep one following file in flight while
@@ -2754,13 +3117,35 @@ async function reportArtifactSeries(request, px, signal, publish) {
     const current = next;
     next = i+1 < artifacts.length ? readTracks(artifacts[i+1]) : null;
     const {tracks:allTracks,error} = await current;
-    if (error) throw error;
+    if (signal.aborted) throw new DOMException('Aborted','AbortError');
+    if (error) {
+      if (error.name === 'AbortError') throw error;
+      // Without a header we don't know which channels this session supplies.
+      // Retry the missing header before reusing any full-night raw series.
+      data.tileError ||= error;
+      continue;
+    }
     const tracks = allTracks.filter(track=>!reportPlot.oxi?.device || !['SpO2','Pulse'].includes(track.id));
     for (const track of tracks) {
       if (!channels.has(track.id)) channels.set(track.id,{id:track.id,label:track.label,unit:track.unit,segments:[],loading:true});
     }
-    data.channels = [...channels.values()]; if (!previous) publish(data);
+    if (preview) {
+      data.channels = [...channels.values()];
+      preview(data);
+    }
     if (signal.aborted) throw new DOMException('Aborted','AbortError');
+    const includeRaw=track=>{
+      const id=reportWindowIds.indexOf(track.id);
+      exact.set(artifact.session+':'+id,track);
+      mask|=1<<id;
+    };
+    // The verified Flow descriptor supplies the shared BRP time axis even
+    // when Flow is hidden. The EDF window supplies pressure and its scale.
+    if (artifact.kind==='BRP' && visibleAtStart.has('MaskPress') && wanted('MaskPress')) {
+      const flow=tracks.find(t=>t.id==='Flow' && t.step===40);
+      if (flow && reportExactTrack(flow,request.view,px,request.prefetchSpan))
+        includeRaw({...flow,id:'MaskPress40'});
+    }
     const visible = tracks.filter(track => wanted(track.id) && visibleAtStart.has(track.id) && !reportTrackEmpty(manifest,track));
     const coarse = visible.filter(track=>{
       const pld=reportPldChannel(track.id);
@@ -2768,12 +3153,10 @@ async function reportArtifactSeries(request, px, signal, publish) {
         channels.get(track.id).segments=reusable.get(track.id);
         return false;
       }
-      const zoom=reportExactTrack(track,request.view,px);
+      const zoom=reportExactTrack(track,request.view,px,request.prefetchSpan);
       if (!zoom && !(pld && track.samples && track.origin<request.view[1] &&
           track.origin+track.samples*track.step>request.view[0])) return true;
-      const id=reportSignalIds.indexOf(track.id);
-      exact.set(artifact.session+':'+id,track);
-      mask|=1<<id;
+      includeRaw(track);
       // The published PLD overview remains usable until every RAW window arrives.
       return !zoom;
     });
@@ -2781,47 +3164,79 @@ async function reportArtifactSeries(request, px, signal, publish) {
       const plans = coarse.length ? await reportArtifactTrackBlocks(manifest,artifact,allTracks,coarse,request.view,px,signal) : [];
       for (const plan of plans) {
         const segment = plan.segment;
-        if (segment) channels.get(plan.track.id).segments.push(segment);
+        if (segment) {
+          segment.session=artifact.session;
+          channels.get(plan.track.id).segments.push(segment);
+        }
       }
     } catch (e) {
       if (signal.aborted || e.name === 'AbortError') throw e;
       for (const track of coarse) channels.get(track.id).error=e;
     }
-    if (!previous) publish(data);
+    preview?.(data);
   }
-  const raw = mask && reportRawSegments(manifest,exact,mask,request,signal)
+  if (request.prefetchSpan) {
+    if (mask) await reportRawSegments(manifest,exact,mask,request,signal);
+    return;
+  }
+  data.channels = [...channels.values()];
+  const failed=new Map();
+  const raw = mask && reportRawSegments(manifest,exact,mask,request,signal,failed)
     .then(segments=>({segments}),error=>({error}));
   if (wanted('Events')) {
     data.events=[]; data.eventError=null;
-    try {
-      for (const group of manifest.event_groups || []) {
-        if (reportPlot.hiddenSessions.has(group.session)) continue;
-        const events = JSON.parse(new TextDecoder().decode(await reportArtifactBytes(manifest.dataset,group,true,signal,null,null,
-          () => reportPlot.summary?.artifact_manifest === manifest && !reportPlot.hiddenSessions.has(group.session))));
-        data.events.push(...events.events);
+    for (const group of manifest.event_groups || []) {
+      if (reportPlot.hiddenSessions.has(group.session)) continue;
+      try {
+        const events=await reportJsonDocument(manifest.dataset,group,signal,decodeReportEvents,
+          () => reportPlot.summary?.artifact_manifest === manifest && !reportPlot.hiddenSessions.has(group.session));
+        data.events.push(...events);
+      } catch(e) {
+        if (signal.aborted || e.name === 'AbortError') {
+          await raw;
+          throw e;
+        }
+        data.eventError ||= e;
       }
-    } catch(e) {
-      if (signal.aborted || e.name === 'AbortError') {
-        await raw;
-        throw e;
-      }
-      data.eventError=e;
     }
   }
   data.eventsLoading=false;
   if (raw) {
-    if (!previous) publish(data);
+    preview?.(data);
     const {segments,error}=await raw;
-    if (error) {
-      if (signal.aborted || error.name==='AbortError') throw error;
-      for (const track of exact.values()) channels.get(track.id).error=error;
-    } else {
-      for (const [id,parts] of segments) {
-        const channel=channels.get(id);
-        channel.segments=parts;
-        delete channel.error;
-      }
+    if (signal.aborted) throw new DOMException('Aborted','AbortError');
+    if (error?.name==='AbortError') throw error;
+    if (error) for (const {id} of exact.values()) failed.set(id,error);
+    const pressure=segments?.get('MaskPress40'), pressureError=failed.get('MaskPress40');
+    segments?.delete('MaskPress40');
+    failed.delete('MaskPress40');
+    if ((pressure?.length || pressureError) && !channels.has('MaskPress')) {
+      channels.set('MaskPress',{id:'MaskPress',label:'Mask pressure',unit:'cmH2O',segments:[]});
+      data.channels=[...channels.values()];
     }
+    for (const [id,parts] of segments || []) {
+      if (failed.has(id)) continue;
+      const channel=channels.get(id);
+      channel.segments=parts;
+      delete channel.error;
+    }
+    for (const [id,failure] of failed) {
+      const channel=channels.get(id), parts=segments?.get(id);
+      channel.error=failure;
+      // Keep a PLD preview intact until all its samples arrive. At zoom,
+      // show the available runs, falling back to the overview if empty.
+      if (!channel.segments.length)
+        channel.segments=parts?.length ? parts : overview.find(c=>c.id===id)?.segments || [];
+    }
+    // Keep the PLD fallback for recordings without paired BRP pressure.
+    // Never draw the two rates on top of each other or fill invalid slots.
+    const channel=channels.get('MaskPress');
+    if (pressure?.length) {
+      const covered=new Set(pressure.map(s=>s.session));
+      channel.segments=channel.segments.filter(s=>!covered.has(s.session)).concat(pressure)
+        .sort((a,b)=>a.from_ms-b.from_ms);
+    }
+    if (pressureError) channel.error=pressureError;
   }
   for (const c of channels.values()) if (wanted(c.id)) {
     c.loading=false; c.loaded=visibleAtStart.has(c.id) && !c.error;
@@ -2835,7 +3250,7 @@ async function reportArtifactSeries(request, px, signal, publish) {
     reportOxiNotice(uiMessage('report.oxiLoading'));
     try {
       data.channels.push(...await loadReportOxiPlots(request,px,signal));
-      reportOxiNotice(''); publish(data);
+      reportOxiNotice('');
     } catch (e) {
       if (signal.aborted || e.name === 'AbortError') throw e;
       data.oxiError=true;
@@ -2844,7 +3259,7 @@ async function reportArtifactSeries(request, px, signal, publish) {
   }
   data.partial = reportSessions().some(s=>s.chart_partial && !reportPlot.hiddenSessions.has(s.id) &&
     (!reportHasChart(s) || (s.start_ms < data.to_ms && s.end_ms > data.from_ms))) ||
-    !!data.eventError || !!data.oxiError || data.channels.some(c=>c.error && visibleAtStart.has(c.id));
+    !!data.tileError || !!data.eventError || !!data.oxiError || data.channels.some(c=>c.error && visibleAtStart.has(c.id));
   data.complete=true;
   return data;
 }
@@ -2868,15 +3283,17 @@ function saveReportChartPrefs() {
 }
 
 let reportDisplayedSource = null;
-const reportPlot = {summary:null, selection:null, full:null, view:null, fullSeries:null, series:null,
+const reportPlot = {summary:null, selection:null, full:null, view:null, direction:0, fullSeries:null, series:null,
   history:null, historyMetric:null, historyPending:false, periodTrend:{},
-  pending:null, flight:null, serial:0, cursor:null, frame:null, request:false, redraw:false, rows:[], resizeObserver:null,
+  pending:null, flight:null, serial:0, cursor:null, pin:null, frame:null, redraw:false, rows:[],
+  resizeObserver:null, revealObserver:null,
   axes:null, hiddenSessions:new Set(), nightOxiExceptions:new Set(), subsetOxiExceptions:new Set(), excluded:'', pointers:new Map(), gesture:null,
   subset:false, ...readReportChartPrefs(), availableChannels:[]};
 
 function reportTrackVisible(track) {
-  const key=reportPressureIds.includes(track.id) ? 'pressure' : track.id;
-  return !reportPlot.hiddenCharts.has(key) && !reportPlot.hiddenChannels.has(track.id) && !reportPlot.folded.has(key);
+  const id=track.id==='MaskPress40' ? 'MaskPress' : track.id;
+  const key=reportPressureIds.includes(id) ? 'pressure' : id;
+  return !reportPlot.hiddenCharts.has(key) && !reportPlot.hiddenChannels.has(id) && !reportPlot.folded.has(key);
 }
 
 function reportSource() {
@@ -2885,10 +3302,18 @@ function reportSource() {
 }
 
 function applyReportStatus(d) {
-  if (d.uptime !== undefined && reportCalendar.boot === null) reportCalendar.boot = Date.now() - d.uptime*1000;
+  const restarted = d.report_boot_id !== undefined && reportCalendar.boot !== null && d.report_boot_id !== reportCalendar.boot;
+  if (d.report_boot_id !== undefined) reportCalendar.boot = d.report_boot_id;
   const source = reportSource();
   const changed = source !== reportPublishedSource;
   reportPublishedSource = source;
+  const visible = source === 'edf' && document.getElementById('p-report').classList.contains('active');
+  const dataChanged = restarted || (d.report_data_revision !== undefined && reportDataRevision !== null &&
+    d.report_data_revision !== reportDataRevision);
+  const refresh = dataChanged && source === 'edf' && (reportLoading ||
+    (reportPlot.summary && (restarted || reportPlot.summary.data_revision !== d.report_data_revision)));
+  const resumed = reportAwaitingStatus && d.report_archive_id !== undefined;
+  if (resumed) reportAwaitingStatus = false;
   const newArchive = d.report_archive_id !== undefined && d.report_archive_id !== reportArchiveId;
   if (newArchive || (d.report_oximetry_revision !== undefined && d.report_oximetry_revision !== reportArchiveRevision)) {
     const previous = reportPlot.summary?.archiveIndex;
@@ -2901,7 +3326,7 @@ function applyReportStatus(d) {
       if (reportPlot.oxi && !currentReportArchive(reportPlot.oxi)) configureReportOximetry(null);
     }
     if (!discovered && (newArchive || !reportLoading)) reportCalendar.cache = null;
-    if (source === 'edf' && document.getElementById('p-report').classList.contains('active')) {
+    if (!refresh && visible) {
       if (discovered && document.getElementById('reportView').value !== 'day') {
         if (reportLoading) reportDataEpoch++;
         reportCalendar.cache = null;
@@ -2914,14 +3339,20 @@ function applyReportStatus(d) {
       else if (reportPlot.summary?.view === 'day') refreshReportOximetry().catch(reportOxiError);
       else if (!changed && !reportPlot.summary && document.getElementById('reportView').value === 'day') loadReport();
     }
+  } else if (resumed && visible && !dataChanged && !changed && !reportLoading &&
+      currentReportArchive(reportCalendar.cache) && reportPlot.summary?.view === 'day' &&
+      reportCalendar.cache.oximetry_days?.includes(reportPlot.summary.day) &&
+      !reportPlot.oxi && !reportReads['oxi-index']) {
+    // The CPAP document may have arrived while archive reads were suspended.
+    refreshReportOximetry().catch(reportOxiError);
   }
   if (changed) invalidateReportDays();
+  if (dataChanged) {
+    reportDataEpoch++;
+    invalidateReportDays(!restarted);
+    if (refresh) queueReportRefresh();
+  }
   if (d.report_data_revision !== undefined) {
-    if (reportDataRevision !== null && d.report_data_revision !== reportDataRevision) {
-      reportDataEpoch++;
-      invalidateReportDays(true);
-      if (source === 'edf' && (reportLoading || (reportPlot.summary && reportPlot.summary.data_revision !== d.report_data_revision))) queueReportRefresh();
-    }
     reportDataRevision = d.report_data_revision;
     if (reportCalendar.cache && reportCalendar.cache.data_revision !== reportDataRevision) invalidateReportDays(true);
   }
@@ -2958,12 +3389,8 @@ function queueReportRefresh() {
 }
 
 function reportReconnect() {
-  // Wait for the new connection's status before trusting cached oximetry.
-  reportArchiveId = null;
-  reportCalendar.boot = null;
-  reportDataEpoch++;
-  invalidateReportDays();
-  if (reportLoading) reportDirty = true;
+  // The next snapshot decides whether the data changed or the same jobs survived.
+  reportAwaitingStatus = true;
   reportJobs = null;
   for (const read of Object.values(reportReads)) if (read.job) read.seen = true;
 }
@@ -3111,8 +3538,9 @@ function renderReportAvailability() {
   uiText(next,uiMessage(edfPeriod?'report.nextPeriod':'report.nextDay'),'aria-label');
   uiText(document.getElementById('reportAvailability'), !source ? uiMessage('report.waiting')
     : source === 'device' ? (blocked ? uiMessage('report.standby') : '')
-    : lastStatus.report_error === 'usb_storage' ? uiMessage('report.usb')
-    : lastStatus.report_state === 'waiting_storage' ? (blocked ? uiMessage('report.waitingStorage') : '')
+    : lastStatus.report_state === 'waiting_storage' &&
+      !['usb_storage_active','sd_unavailable'].includes(lastStatus.report_error)
+      ? (blocked ? uiMessage('report.waitingStorage') : '')
     : lastStatus.report_error ? uiError(lastStatus.report_error)
     : lastStatus.report_state === 'building' ? (blocked && !reportPlot.summary ? uiMessage('report.preparing') : '')
     : ({blocked:uiMessage('report.unavailable'), error:uiMessage('report.error')}[lastStatus.report_state] || ''));
@@ -3183,7 +3611,7 @@ async function refreshReportPicker(day) {
   }
   renderReportCalendar();
   if (lastStatus.report_available !== true || (full && full.data_revision === (reportDataRevision ?? reportCalendar.cache?.data_revision) &&
-      (reportCalendar.boot === null || full.savedAt >= reportCalendar.boot) &&
+      (reportCalendar.boot === null || full.boot === reportCalendar.boot) &&
       (full.archive_id || '0') === (reportArchiveId || '0') && (full.archive || 0) === reportArchiveRevision &&
       !!full.source_audit_pending === !!reportCalendar.cache?.source_audit_pending)) return;
   try {
@@ -3367,7 +3795,7 @@ async function readReportDates(slot, scope, day, generation, signal, period) {
   const query = 'action=days&publications='+scope+'&day='+day + (scope === 'period' ? '&view=period&period='+period : '');
   const index = await edfReportRequest(slot,query,generation,signal);
   if (signal.aborted || generation !== reportGeneration || epoch !== reportDataEpoch) throw new DOMException('Aborted','AbortError');
-  if (scope === 'selected') index.savedAt = Date.now();
+  if (scope === 'selected') index.boot = reportCalendar.boot;
   if (!index.source_audit_pending && index.dataset) {
     const key = scope === 'period' ? 'window:'+index.dataset+':'+period+':'+index.focus :
       index.publications === 'night' ? 'night:'+index.dataset+':'+index.focus : reportIndexCacheKey;
@@ -3392,6 +3820,29 @@ async function savedReportDates(day, full, period) {
     return await reportCachedBinary('window:'+last.dataset+':'+period+':'+end) || fallback;
   }
   return fallback;
+}
+
+function reportJsonDocument(dataset,ref,signal,decode,needed) {
+  return reportArtifactBytes(dataset,ref,true,signal,null,null,needed,
+    bytes=>decode(JSON.parse(new TextDecoder().decode(bytes))));
+}
+
+function decodeReportEvents(data) {
+  if (!Array.isArray(data?.events)) throw new Error('Invalid event group');
+  return data.events;
+}
+
+function reportNightMatches(data,dataset,day) {
+  return data?.dataset===dataset && data.day===day && data.tile_format===2 && data.histogram_format===2 &&
+    Array.isArray(data.artifacts) && Array.isArray(data.summary?.sessions);
+}
+
+function reportPublishedNight(dataset,row,signal) {
+  return reportJsonDocument(dataset,row.publication,signal,data=>{
+    if (!reportNightMatches(data,dataset,row.day) || data.identity!==row.identity)
+      throw new Error('report_publication_unavailable');
+    return data;
+  });
 }
 
 async function loadArtifactReport(view, selection, generation, signal) {
@@ -3439,11 +3890,14 @@ async function loadArtifactReport(view, selection, generation, signal) {
     const publication = days.periods?.find(p => p.period === span && p.day===reportDate(end).replaceAll('-','') && !p.stale);
     const proof=publication?.digest || days.window_key || null;
     if (proof!==null && cached?.proof===proof && matches(cached.summary) && Array.isArray(cached.summary.nights)) return cached.summary;
+    const checked=data=>{
+      if (!matches(data)) throw new Error('edf_request_failed');
+      return data;
+    };
     const data = publication
-      ? JSON.parse(new TextDecoder().decode(await reportArtifactBytes(days.dataset,publication,true,signal)))
-      : await edfReportRequest('summary','action=summary&view=period&period='+selection+'&day='+end,generation,signal);
+      ? await reportJsonDocument(days.dataset,publication,signal,checked)
+      : checked(await edfReportRequest('summary','action=summary&view=period&period='+selection+'&day='+end,generation,signal));
     if (signal.aborted || generation!==reportGeneration || epoch!==reportDataEpoch) throw new DOMException('Aborted','AbortError');
-    if (!matches(data)) throw new Error('edf_request_failed');
     if (!data.partial) await reportStoreBinary(key,{summary:data,proof});
     return data;
   }
@@ -3456,18 +3910,22 @@ async function loadArtifactReport(view, selection, generation, signal) {
       artifact_manifest:{dataset:days.dataset,artifacts:[],event_groups:[]}};
   }
   let manifest = null, stale = !!chosen?.stale || !!days.stale || offline;
-  const saved = await reportCachedBinary('tile2-day:'+days.dataset+':'+day);
+  const cached = await reportCachedBinary('tile2-day:'+days.dataset+':'+day);
+  const saved = reportNightMatches(cached,days.dataset,day) ? cached : null;
   if (saved && (offline || saved.identity === chosen?.identity)) manifest = saved;
   if (!manifest && chosen?.publication) {
     try {
-      const bytes = await reportArtifactBytes(days.dataset,chosen.publication,true,signal);
-      manifest = JSON.parse(new TextDecoder().decode(bytes));
+      manifest = await reportPublishedNight(days.dataset,chosen,signal);
     } catch (error) {
       if (error.name === 'AbortError') throw error;
       manifest = saved; stale = true;
     }
   }
-  if (manifest?.tile_format !== 2 || manifest.histogram_format !== 2) manifest = null;
+  // Only the matching published night can use the key from the date lookup.
+  // A fresh prepare supplies its own key, even before the full card scan ends.
+  if (manifest && !stale && chosen?.window_key && manifest.day === day &&
+      manifest.identity === chosen.identity && manifest.window_key !== chosen.window_key)
+    manifest = {...manifest,window_key:chosen.window_key};
   if ((!manifest || chosen?.stale || verifyDay) && !offline) {
     try {
       manifest = await edfReportRequest('summary','action=prepare&day='+day,generation,signal);
@@ -3478,7 +3936,7 @@ async function loadArtifactReport(view, selection, generation, signal) {
       stale = true;
     }
   }
-  if (manifest?.tile_format !== 2 || manifest.histogram_format !== 2 || manifest.dataset !== days.dataset || !Array.isArray(manifest.artifacts)) throw new Error('report_publication_unavailable');
+  if (!reportNightMatches(manifest,days.dataset,day)) throw new Error('report_publication_unavailable');
   if (signal.aborted || generation !== reportGeneration || epoch !== reportDataEpoch) throw new DOMException('Aborted','AbortError');
   await reportStoreBinary('tile2-day:'+manifest.dataset+':'+manifest.day,manifest);
   reportPlot.selection = 'view=day&day='+manifest.day;
@@ -3493,7 +3951,7 @@ async function loadReport(latest = false, refresh = false, keepPicker = false) {
   const generation = ++reportGeneration;
   if (reportController) reportController.abort();
   reportController = new AbortController();
-  reportPlot.pending = null; reportPlot.request = false;
+  reportPlot.pending = null;
   cancelReportGesture();
   if (!keepPicker) closeReportCalendar();
   if (refresh || reportPublishedSource !== reportSource()) {
@@ -3548,10 +4006,11 @@ async function loadReport(latest = false, refresh = false, keepPicker = false) {
     }
     if (focus && day && priorDay === data.day && priorDataset === data.artifact_manifest?.dataset)
       reportPlot.restoreFocus = focus;
-    if (source === 'edf' && lastStatus.report_available === true && reportArchiveRevision &&
+    if (source === 'edf' && lastStatus.report_available === true && !reportAwaitingStatus && reportArchiveRevision &&
         picker && !currentReportArchive(picker) && !reportReads['oxi-days'])
       refreshReportOximetry().catch(reportOxiError);
-    else if (data.archiveIndex && !reportPlot.oxi) attachReportOximetry(data,data.archiveIndex);
+    else if (data.archiveIndex && currentReportArchive(data.archiveIndex) && !reportPlot.oxi)
+      attachReportOximetry(data,data.archiveIndex);
   } catch(e) {
     if (generation !== reportGeneration) return;
 
@@ -3601,7 +4060,7 @@ function reportDuration(seconds, compact = false) {
 }
 
 function currentReportArchive(index) {
-  return !!reportArchiveRevision && index?.archive_id === reportArchiveId &&
+  return !reportAwaitingStatus && !!reportArchiveRevision && index?.archive_id === reportArchiveId &&
     !!reportArchiveId && (index.archive ?? index.version) === reportArchiveRevision;
 }
 
@@ -4022,9 +4481,8 @@ async function readSessionHistograms(summary,manifest,hidden,signal) {
     if (!reportHasChart(session) || hidden.has(session.id)) continue;
     const hist=groups.get(session.id);
     if (!hist) throw Error('report_histogram_missing');
-    const bytes=await reportArtifactBytes(manifest.dataset,hist,true,signal);
+    await reportArtifactBytes(manifest.dataset,hist,true,signal,null,null,null,bytes=>addReportHistogram(totals,bytes));
     signal.throwIfAborted();
-    addReportHistogram(totals,bytes);
   }
   return selectedReportChannels(summary.channels,totals);
 }
@@ -4102,13 +4560,18 @@ function recordingSelected(key) {
   return defaultOn !== exceptions.has(key);
 }
 
+function* reportSelectedRecordings() {
+  for (const s of reportSessions()) if (reportHasChart(s) && !reportPlot.hiddenSessions.has(s.id)) yield s;
+  for (const r of reportRecordingChoices()) if (recordingSelected(r.key)) yield r;
+}
+
 function reportSignalRanges() {
-  const ranges=reportSessions().filter(s=>reportHasChart(s) && !reportPlot.hiddenSessions.has(s.id))
-    .map(s=>[s.start_ms,s.end_ms]);
-  for (const r of reportRecordingChoices()) {
-    if (recordingSelected(r.key)) ranges.push([r.start_ms,r.end_ms]);
-  }
-  return mergeReportRanges(ranges);
+  return mergeReportRanges(Array.from(reportSelectedRecordings(),s=>[s.start_ms,s.end_ms]));
+}
+
+function reportContainsTime(time) {
+  for (const s of reportSelectedRecordings()) if (time>=s.start_ms && time<s.end_ms) return true;
+  return false;
 }
 
 function reportSessionRange() {
@@ -4183,11 +4646,7 @@ async function loadSelectionHistory() {
         const index=await edfReportRequest('historySelection','action=days&publications=night&day='+day,reportGeneration,signal);
         const row=index.days?.find(d=>d.day===day);
         if (index.dataset!==dataset || !row?.publication || row.stale) continue;
-        if (manifest?.identity!==row.identity) {
-          const bytes=await reportArtifactBytes(dataset,row.publication,true,signal);
-          manifest=JSON.parse(new TextDecoder().decode(bytes));
-          if (manifest.identity!==row.identity) continue;
-        }
+        if (manifest?.identity!==row.identity) manifest=await reportPublishedNight(dataset,row,signal);
       }
       if (manifest?.dataset!==dataset || manifest.day!==day || manifest.histogram_format!==2) continue;
       const summary=manifest.summary, ids=new Set(summary.sessions.filter(s=>hidden.has(s.prefix)).map(s=>s.id));
@@ -4387,18 +4846,18 @@ function renderReportHistory() {
   const title=uiMessage(reportPlot.summary?.view==='period' ? 'report.periodTrend' : 'report.historyTitle',
     {metric:metric.labelKey ? uiMessage(metric.labelKey) : metric.label});
   uiText(document.getElementById('reportHistoryTitle'),title);
-  uiText(document.getElementById('reportHistoryBaseline'), reportPlot.summary?.view==='period' ? '' : uiMessage('report.baseline',
+  uiText(document.getElementById('reportHistoryBaseline'), !trend || reportPlot.summary?.view==='period' ? '' : uiMessage('report.baseline',
     {value:metric.id === 'usage' ? reportDurationMessage(trend?.baseline) : {number:trend?.baseline}, unit:metric.unit, count:trend?.baseline_count || 0}));
   drawReportHistory(document.getElementById('reportHistoryChart'),metric,trend,true);
 }
 
 async function showReportHistory(id) {
-  if (reportLoading || !reportPlot.summary || !reportPlot.history) return;
+  if (reportLoading || !reportPlot.summary || (!reportPlot.history && reportPlot.historyMetric!==id)) return;
   reportPlot.historyMetric = reportPlot.historyMetric === id ? null : id;
   if (reportPlot.summary.view==='period') {
     reportPlot.periodTrend.metric=reportPlot.historyMetric;
     reportPlot.periodTrend.day=null;
-  }
+  } else saveSessionPrefs();
   renderReportMetrics(reportScopedSummary()); renderReportHistory();
 }
 
@@ -4415,9 +4874,12 @@ function renderEdfReport(data) {
     data.archiveIndex.archive === reportPlot.oxi.version ? reportPlot.oxi : null;
   const preferred = sameNight ? reportPlot.oxi?.device : null;
   const subset=sameNight ? reportPlot.subset : prefs?.subset;
+  const metric=sameNight ? reportPlot.historyMetric : prefs?.metric;
+  const pin=sameNight ? reportPlot.pin : null;
   const nightOxi=new Set(sameNight ? reportPlot.nightOxiExceptions : Array.isArray(prefs?.nightOxi) ? prefs.nightOxi : []);
   const subsetOxi=new Set(sameNight ? reportPlot.subsetOxiExceptions : Array.isArray(prefs?.subsetOxi) ? prefs.subsetOxi : []);
   clearReportPlots();
+  reportPlot.pin=pin;
   reportPlot.restoreView = view;
   reportPlot.preferredOxi = preferred;
   reportPlot.selection = selection;
@@ -4428,6 +4890,8 @@ function renderEdfReport(data) {
   reportPlot.nightOxiExceptions=nightOxi;
   reportPlot.subsetOxiExceptions=subsetOxi;
   reportPlot.history = data.history || null;
+  if (data.view==='day' && data.present && !data.oximetry_only && !data.stale && reportMetrics.some(m=>m.id===metric))
+    reportPlot.historyMetric=metric;
   const nights=data.view==='period' && Array.isArray(data.nights) ? new Map(data.nights.map(n=>[n.day,n])) : null;
   if (nights?.size) {
     const saved=reportPlot.periodTrend, dataset=reportCalendar.cache?.dataset;
@@ -4589,12 +5053,13 @@ function saveSessionPrefs() {
   const s=reportPlot.summary, dataset=s?.artifact_manifest?.dataset;
   if (!dataset || s.view!=='day') return;
   const key=sessionPrefsKey(dataset,s.day);
-  const hidden=s.sessions.filter(row=>reportPlot.hiddenSessions.has(row.id)).map(row=>row.prefix);
+  const hidden=reportSessions().filter(row=>reportPlot.hiddenSessions.has(row.id)).map(row=>row.prefix);
   try {
     const prefs={hidden,subset:reportPlot.subset};
+    if (reportPlot.historyMetric) prefs.metric=reportPlot.historyMetric;
     if (reportPlot.nightOxiExceptions.size) prefs.nightOxi=[...reportPlot.nightOxiExceptions];
     if (reportPlot.subsetOxiExceptions.size) prefs.subsetOxi=[...reportPlot.subsetOxiExceptions];
-    if (hidden.length || prefs.subset || prefs.nightOxi || prefs.subsetOxi) localStorage.setItem(key,JSON.stringify(prefs));
+    if (hidden.length || prefs.subset || prefs.metric || prefs.nightOxi || prefs.subsetOxi) localStorage.setItem(key,JSON.stringify(prefs));
     else localStorage.removeItem(key);
   } catch { /* Preferences still apply to the open night. */ }
 }
@@ -4682,19 +5147,26 @@ function toggleReportSession(id, selectAll) {
   scheduleReportDraw(true);
 }
 
+function stopReportDrawing() {
+  reportPlot.resizeObserver?.disconnect(); reportPlot.resizeObserver = null;
+  reportPlot.revealObserver?.disconnect(); reportPlot.revealObserver = null;
+  if (reportPlot.frame !== null) cancelAnimationFrame(reportPlot.frame);
+  reportPlot.frame = null;
+  reportPlot.redraw = false;
+}
+
 function clearReportPlots() {
   reportPlot.selectionHistory=null;
   reportPlot.statsRead?.abort(); reportPlot.selectedStats = null;
   uiText(document.getElementById('reportStatsNote'),'');
   document.getElementById('reportStatsRetry').hidden=true;
-  reportPlot.afterDraw = null;
   reportPlot.pendingOxi = null;
   reportPlot.restoreFocus = null;
   reportPlot.restoreView = reportPlot.preferredOxi = null;
   reportOxiNotice('');
   document.getElementById('reportChartRetry').hidden = true;
   reportPlot.oxi = null;
-  reportPlot.resizeObserver?.disconnect(); reportPlot.resizeObserver = null;
+  stopReportDrawing();
   reportPlot.prefetch?.abort();
   cancelReportSeries();
   reportPlot.serial++;
@@ -4702,7 +5174,8 @@ function clearReportPlots() {
   clearReportHistory();
   uiText(document.getElementById('reportHistoryNote'), '');
   reportPlot.summary = reportPlot.selection = reportPlot.full = reportPlot.view = null;
-  reportPlot.fullSeries = reportPlot.series = reportPlot.pending = reportPlot.cursor = null;
+  reportPlot.direction=0;
+  reportPlot.fullSeries = reportPlot.series = reportPlot.pending = reportPlot.cursor = reportPlot.pin = null;
   reportPlot.axes = null;
   reportPlot.nightOxiExceptions.clear(); reportPlot.subsetOxiExceptions.clear();
   reportPlot.hiddenSessions.clear(); reportPlot.excluded = '';
@@ -4712,7 +5185,6 @@ function clearReportPlots() {
   document.getElementById('reportSessionDetails').hidden = true;
   document.getElementById('reportSessions').replaceChildren();
   document.getElementById('reportChannelOptions').replaceChildren();
-  reportPlot.request = false;
   document.getElementById('reportPlots').replaceChildren();
   document.getElementById('reportChartsCard').hidden = true;
   uiText(document.getElementById('reportSeriesNote'), '');
@@ -4720,11 +5192,10 @@ function clearReportPlots() {
 }
 
 function suspendReport() {
-  reportPlot.resizeObserver?.disconnect(); reportPlot.resizeObserver = null;
+  stopReportDrawing();
   reportGeneration++;
   if (reportController) reportController.abort();
   reportPlot.pending = null;
-  reportPlot.request = false;
   reportLoading = false;
   for (const id of ['reportOxiChoice','reportMaskCard','reportChartsCard']) document.getElementById(id).inert = false;
   invalidateReportDays();
@@ -4738,12 +5209,13 @@ function cancelReportSeries(view = null) {
   reportPlot.flight?.controller?.abort();
 }
 
-function setReportViewport(from, to) {
+function setReportViewport(from, to, direction=0) {
   if (!reportPlot.full || !Number.isFinite(from) || !Number.isFinite(to)) return;
   const [first,last] = reportPlot.full;
   const width = Math.max(Math.min(1000,last-first), Math.min(last-first,to-from));
   from = Math.max(first, Math.min(last-width, from));
   if (reportPlot.view && reportPlot.view[0] === from && reportPlot.view[1] === from+width) return;
+  reportPlot.direction=direction;
   reportPlot.view = [from,from+width];
   reportPlot.redraw = true;
   reportPlot.serial++;
@@ -4751,11 +5223,18 @@ function setReportViewport(from, to) {
   reportPlot.prefetch?.abort();
 }
 
+function setReportPin(time) {
+  reportPlot.pin = time;
+  reportPlot.cursor = null;
+  scheduleReportDraw(false,false);
+}
+
 function zoomReportViewport(factor) {
   if (reportLoading || reportPlot.gesture || !reportPlot.full || !reportPlot.view) return;
   const [from,to] = reportPlot.view, span = reportPlot.full[1]-reportPlot.full[0];
   const width = Math.max(Math.min(1000,span), Math.min(span,(to-from)*factor));
-  const center = (from+to)/2, serial = reportPlot.serial;
+  const pin = reportPlot.pin;
+  const center = pin!==null && pin>=from && pin<to ? pin : (from+to)/2, serial = reportPlot.serial;
   setReportViewport(center-width/2,center+width/2);
   if (reportPlot.serial !== serial) scheduleReportDraw(true);
 }
@@ -4764,7 +5243,7 @@ function panReportViewport(direction) {
   if (reportLoading || reportPlot.gesture || !reportPlot.view || document.getElementById('reportZoom').disabled) return;
   const [from,to]=reportPlot.view, shift=(to-from)*0.25*direction;
   const serial=reportPlot.serial;
-  setReportViewport(from+shift,to+shift);
+  setReportViewport(from+shift,to+shift,direction);
   if (reportPlot.serial!==serial) scheduleReportDraw(true);
 }
 
@@ -4786,15 +5265,16 @@ function resetReportViewport() {
 }
 
 function scheduleReportDraw(request = false, redraw = true, retry = null) {
-  if (request) {
-    const pending=reportPlot.pending;
-    const queued=reportPlot.request ? reportPlot.retry :
-      pending && pending.serial===reportPlot.serial ? pending.retry : undefined;
-    reportPlot.retry=queued===undefined ? retry : queued && retry ? new Set([...queued,...retry]) : null;
-    reportPlot.afterDraw=null;
+  if (request && reportPlot.view) {
+    reportPlot.prefetch?.abort();
+    const pending = reportPlot.pending;
+    if (pending?.serial === reportPlot.serial)
+      retry = pending.retry && retry ? new Set([...pending.retry,...retry]) : null;
+    reportPlot.pending = {view:[...reportPlot.view], serial:reportPlot.serial, generation:reportGeneration,
+      excluded:reportPlot.excluded, retry};
+    // Merge changes from the same interaction, then start I/O before painting the preview.
+    queueMicrotask(drainReportSeries);
   }
-  if (request) reportPlot.prefetch?.abort();
-  reportPlot.request ||= request;
   reportPlot.redraw ||= redraw;
   if (reportPlot.frame !== null) return;
   reportPlot.frame = requestAnimationFrame(() => {
@@ -4803,32 +5283,24 @@ function scheduleReportDraw(request = false, redraw = true, retry = null) {
     const redraw = reportPlot.redraw; reportPlot.redraw = false;
     if (redraw) {
       drawReportPlots();
-      const next = reportPlot.afterDraw;
-      reportPlot.afterDraw = null;
       if (!reportPlot.flight && reportPlot.pendingOxi) {
         const apply = reportPlot.pendingOxi; reportPlot.pendingOxi = null; apply();
-      } else if (next && next.request.serial === reportPlot.serial && !reportPlot.request && !next.signal.aborted)
-        prefetchReportPublications(next.request,next.signal).catch(() => {});
+      }
     } else drawReportInteraction();
-    // Only interaction/release queues data; animation frames never form a loop.
-    if (reportPlot.request) {
-      reportPlot.request = false;
-      reportPlot.pending = {view:[...reportPlot.view], serial:reportPlot.serial, generation:reportGeneration, excluded:reportPlot.excluded,retry:reportPlot.retry};
-      drainReportSeries();
-    }
   });
 }
 
 async function drainReportSeries() {
-  if (reportLoading || reportPlot.flight || reportPlot.gesture || reportPlot.request || !reportPlot.pending || !reportPlot.summary) return;
+  if (reportLoading || reportPlot.flight || reportPlot.gesture || !reportPlot.pending || !reportPlot.summary) return;
   const request = reportPlot.pending; reportPlot.pending = null;
+  const night = reportController?.signal;
+  if (!night || night.aborted || !reportPlot.view || document.getElementById('reportChartsCard').hidden) return;
   const full = reportPlot.full;
   reportPlot.flight = request;
   const allHidden = !reportSessionRange();
   document.getElementById('reportChartRetry').hidden = true;
   const note = document.getElementById('reportSeriesNote'); uiText(note, uiMessage(allHidden ? 'report.noSessions' : 'report.chartLoading'));
   request.controller = new AbortController();
-  const night = reportController.signal;
   const detach = forwardAbort(night,request.controller);
   const signal = request.controller.signal;
   try {
@@ -4840,17 +5312,21 @@ async function drainReportSeries() {
     request.px = px;
     const current = () => request.generation === reportGeneration && request.serial === reportPlot.serial
       && request.excluded === reportPlot.excluded && !signal.aborted;
-    const data = await reportArtifactSeries(request,px,signal,data => {
+    // During a pan or zoom the last complete view already supplies a preview.
+    // Publishing the growing BRP/PLD/SAD list would recreate the chart cards.
+    const preview = reportPlot.series?.complete ? null : data => {
       if (!current()) return;
       reportPlot.series = data;
       presentReportChannels(data);
-    });
+    };
+    const data = await reportArtifactSeries(request,px,signal,preview);
     if (!current()) return;
     if (request.view[0] === full[0] && request.view[1] === full[1]) {
       reportPlot.fullSeries = data;
     }
     if (request.serial !== reportPlot.serial) return;
     reportPlot.series = data;
+    document.getElementById('reportChartRetry').hidden = !data.tileError;
     uiText(note, allHidden ? uiMessage('report.noSessions') : uiMessage('common.value', {value:{items:
       [data.partial ? uiMessage('report.chartPartial') : null, data.events_truncated ? uiMessage('report.chartZoom') : null].filter(Boolean), separator:' '}}));
     presentReportChannels(data);
@@ -4859,7 +5335,9 @@ async function drainReportSeries() {
       reportPlot.historyPending = false;
       loadReportHistory(reportPlot.summary.day,request.generation);
     }
-    if (!request.retry && !data.channels.some(c=>c.error) && data.channels.some(c=>c.segments.length)) reportPlot.afterDraw = {request,signal:night};
+    if (!reportPlot.pending && !reportPlot.pendingOxi && !request.retry && !data.tileError &&
+        !data.channels.some(c=>c.error) && data.channels.some(c=>c.segments.length))
+      prefetchReportPublications(request,night).catch(() => {});
   } catch(e) {
     if (request.generation === reportGeneration && request.serial === reportPlot.serial && e.name !== 'AbortError') {
       reportPlot.pending = null;
@@ -4896,6 +5374,7 @@ function presentReportChannels(data) {
     }
     if (reportPlot.availableChannels.map(c => c.id).join('|') !== channels.map(channel => channel.id).join('|')) {
       reportPlot.availableChannels = channels.map(({id,label,unit}) => ({id,label,unit}));
+      reportPlot.revealObserver?.disconnect();
       plots.replaceChildren(); reportPlot.rows = [];
       const groups = [];
       for (const channel of channels) {
@@ -4962,6 +5441,16 @@ function presentReportChannels(data) {
     scheduleReportDraw();
 }
 
+function reportPrefetchViews([from,to]) {
+  const [first,last]=reportPlot.full;
+  // At native zoom, two arrow steps fit in the adjacent half screen.
+  const span=to-from, step=span<=reportBrpDetailMs ? span/2 : span;
+  const views=[];
+  if (reportPlot.direction>=0 && to<last) views.push([to,Math.min(last,to+step)]);
+  if (reportPlot.direction<=0 && first<from) views.push([Math.max(first,from-step),from]);
+  return views;
+}
+
 async function prefetchReportPublications(request, parent) {
   reportPlot.prefetch?.abort();
   const controller = new AbortController(); reportPlot.prefetch = controller;
@@ -4969,20 +5458,11 @@ async function prefetchReportPublications(request, parent) {
   try {
     const signal = controller.signal;
     const dataset = reportPlot.summary.artifact_manifest.dataset;
-    const current = reportPlot.summary.artifact_manifest;
-    // Adjacent blocks precede other days, using the visible LOD rather than a
-    // widened viewport which could silently select a different resolution.
-    for (const artifact of current.artifacts) {
-      if (reportPlot.hiddenSessions.has(artifact.session)) continue;
+    if (lastStatus.report_available!==true || reportPlot.summary.stale) return;
+    const prefetchSpan=request.view[1]-request.view[0];
+    for (const view of reportPrefetchViews(request.view)) {
       if (signal.aborted || reportPlot.gesture || reportLoading) return;
-      const all = await reportArtifactTracks(current,artifact,signal);
-      const tracks = all.filter(track => reportTrackVisible(track)
-          && (!reportPlot.oxi?.device || !['SpO2','Pulse'].includes(track.id)));
-      const width=request.view[1]-request.view[0], axis=reportPlot.full;
-      for (const range of [[Math.max(axis[0],request.view[0]-width),request.view[0]],
-        [request.view[1],Math.min(axis[1],request.view[1]+width)]]) {
-        if (range[1]>range[0]) await reportArtifactTrackBlocks(current,artifact,all,tracks,range,request.px || 800,signal);
-      }
+      await reportArtifactSeries({...request,view,prefetchSpan},request.px,signal);
     }
     const day = reportPlot.summary.day;
     const days = [...reportCalendar.days].filter(d => d.publication && !d.stale && d.day !== day);
@@ -4991,11 +5471,10 @@ async function prefetchReportPublications(request, parent) {
     for (const item of selected) {
       if (signal.aborted || request.generation !== reportGeneration || request.serial !== reportPlot.serial
           || reportPlot.gesture || reportLoading || lastStatus.report_available !== true) return;
-      const buffer = await reportArtifactBytes(dataset,item.publication,true,signal);
-      const manifest = JSON.parse(new TextDecoder().decode(buffer));
-      if (manifest.dataset !== dataset) return;
+      const manifest=await reportPublishedNight(dataset,item,signal);
       await reportStoreBinary('tile2-day:'+dataset+':'+manifest.day,manifest);
-      for (const group of manifest.event_groups || []) await reportArtifactBytes(dataset,group,true,signal);
+      for (const group of manifest.event_groups || [])
+        await reportJsonDocument(dataset,group,signal,decodeReportEvents);
       const sessions = manifest.summary.sessions.filter(s => Number.isFinite(s.start_ms) && Number.isFinite(s.end_ms));
       if (!sessions.length) continue;
       const range = [Math.min(...sessions.map(s => s.start_ms)),Math.max(...sessions.map(s => s.end_ms))];
@@ -5028,6 +5507,7 @@ function retryFailedReportTracks() {
       reportSource() !== 'edf' || lastStatus.report_available !== true || summary?.view !== 'day' || summary.stale ||
       !view || !series?.complete || series.from_ms !== view[0] || series.to_ms !== view[1] ||
       series.excluded !== reportPlot.excluded) return;
+  if (series.tileError) { scheduleReportDraw(true); return; }
   const failed = new Set(series.channels.filter(c=>c.error && reportTrackVisible(c)).map(c=>c.id));
   if (series.eventError && reportTrackVisible({id:'Events'})) failed.add('Events');
   if (series.oxiError && reportPlot.oxi?.device && reportOxiFields.some(([id])=>reportTrackVisible({id}))) failed.add('archive');
@@ -5200,7 +5680,6 @@ function prepareReportCanvas(canvas) {
   const W = Math.max(100, canvas.getBoundingClientRect().width);
   const H = Number(canvas.dataset.reportHeight ||= canvas.getAttribute('height') || canvas.height);
   const dpr = window.devicePixelRatio || 1;
-  canvas.style.height = H + 'px';
   if (canvas.width !== Math.round(W*dpr)) canvas.width = Math.round(W*dpr);
   if (canvas.height !== Math.round(H*dpr)) canvas.height = Math.round(H*dpr);
   const ctx = canvas.getContext('2d');
@@ -5211,7 +5690,7 @@ function prepareReportCanvas(canvas) {
 function drawArtifactSegment(ctx, segment, x, y, channelId, view) {
   const points = segment.points;
   if (segment.raw) {
-    let first = -1, minimum = 0, maximum = 0, last = 0, pixel = null;
+    let first = -1, minimum = 0, maximum = 0, last = 0;
     let connected = false, runCount = 0, lastX = 0, lastY = 0;
     const endRun = () => {
       if (runCount === 1) ctx.lineTo(lastX+0.5,lastY);
@@ -5234,19 +5713,38 @@ function drawArtifactSegment(ctx, segment, x, y, channelId, view) {
     // Zoom reuses full-night PLD samples. Keep one neighbor across either edge.
     const start=view ? Math.max(0,Math.floor((view[0]-segment.from_ms)/segment.step_ms)) : 0;
     const end=view ? Math.min(points.length,Math.ceil((view[1]-segment.from_ms)/segment.step_ms)+1) : points.length;
-    ctx.beginPath();
-    for (let i = start; i < end; i++) {
-      if (!reportBucket(points[i])) { flush(); endRun(); pixel = null; continue; }
-      const at = Math.floor(x(segment.from_ms+i*segment.step_ms));
-      if (pixel !== at) { flush(); pixel = at; }
-      if (first < 0) first = minimum = maximum = i;
-      else {
-        if (points[i][0] < points[minimum][0]) minimum = i;
-        if (points[i][0] > points[maximum][0]) maximum = i;
+    const stroke = (from,to) => {
+      let pixel = null;
+      ctx.beginPath();
+      for (let i = from; i < to; i++) {
+        if (!reportBucket(points[i])) { flush(); endRun(); pixel = null; continue; }
+        const at = Math.floor(x(segment.from_ms+i*segment.step_ms));
+        if (pixel !== at) { flush(); pixel = at; }
+        if (first < 0) first = minimum = maximum = i;
+        else {
+          if (points[i][0] < points[minimum][0]) minimum = i;
+          if (points[i][0] > points[maximum][0]) maximum = i;
+        }
+        last = i;
       }
-      last = i;
+      flush(); endRun(); ctx.stroke();
+    };
+    if (segment.step_ms!==40 || end<=start) return stroke(start,end);
+
+    // Dense BRP paths rasterize faster in short strips. Keep the joins outside
+    // each clip (a 1.2 px stroke can extend 6 px at the default miter limit).
+    const left=x(segment.from_ms+start*segment.step_ms), right=x(segment.from_ms+end*segment.step_ms);
+    const pitch=(right-left)/(end-start);
+    if (pitch>=1 || right-left<=64) return stroke(start,end);
+    const dpr=window.devicePixelRatio || 1, width=Math.max(1,Math.round(64*dpr)), margin=8;
+    // Adjacent clips must meet on a physical pixel even at fractional zoom.
+    for (let px=Math.floor((left-margin)*dpr/width)*width; px<(right+margin)*dpr; px+=width) {
+      const lo=start+Math.floor((px/dpr-margin-left)/pitch);
+      const hi=start+Math.ceil(((px+width)/dpr+margin-left)/pitch)+1;
+      ctx.save(); ctx.beginPath(); ctx.rect(px/dpr,0,width/dpr,ctx.canvas.height/dpr); ctx.clip();
+      stroke(Math.max(start,lo),Math.min(end,hi));
+      ctx.restore();
     }
-    flush(); endRun(); ctx.stroke();
     return;
   }
   const complete = i => reportBucket(points[i]) && points[i][2] === points[i][3];
@@ -5398,29 +5896,56 @@ function reportPlotData() {
 
 function drawReportPlots() {
   const data = reportPlotData(), view = reportPlot.view;
+  if (reportPlot.pin!==null && !reportContainsTime(reportPlot.pin)) reportPlot.pin=null;
   document.getElementById('reportPanLeft').disabled = !(view && reportPlot.full && view[0]>reportPlot.full[0]);
   document.getElementById('reportPanRight').disabled = !(view && reportPlot.full && view[1]<reportPlot.full[1]);
   reportPlot.axes = reportAxes((data?.channels || []).filter(reportTrackVisible),view);
-  if (!reportPlot.hiddenCharts.has('Events') && !reportPlot.folded.has('Events'))
-    drawEdfChart(document.getElementById('reportEventStrip'),null,data,chartPalette.cyan);
+  drawReportCanvases(data);
+  drawReportInteraction(data);
+}
+
+function drawReportCanvases(data, deferredOnly = false) {
+  const observer = reportPlot.revealObserver;
+  const ready = canvas => {
+    if (deferredOnly && !canvas.dataset.reportDeferred) return false;
+    if (observer) {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height || rect.top > window.innerHeight || rect.bottom < 0) {
+        if (!canvas.dataset.reportDeferred) canvas.dataset.reportDeferred = '1';
+        observer.observe(canvas);
+        return false;
+      }
+    }
+    if (canvas.dataset.reportDeferred) {
+      observer?.unobserve(canvas);
+      delete canvas.dataset.reportDeferred;
+    }
+    return true;
+  };
+  const strip = document.getElementById('reportEventStrip');
+  if (!reportPlot.hiddenCharts.has('Events') && !reportPlot.folded.has('Events') && ready(strip))
+    drawEdfChart(strip,null,data,chartPalette.cyan);
   reportPlot.rows.forEach(row => {
     const members = row.channels || [{id:row.channel,title:row.title,value:row.value}];
     const shown = members.filter(member => !reportPlot.hiddenChannels.has(member.id));
     if (row.card) row.card.hidden = reportPlot.hiddenCharts.has(row.key);
     for (const member of members) if (member.title) member.title.hidden = !shown.includes(member);
-    if (row.card?.hidden || row.canvas.parentElement?.hidden) return;
+    if (row.card?.hidden || row.canvas.parentElement?.hidden || !ready(row.canvas)) return;
     if (!shown.length) {row.canvas.getContext('2d').clearRect(0,0,row.canvas.width,row.canvas.height);return;}
     const channels = shown.map(member => data?.channels?.find(c => c.id === member.id) || {id:member.id});
     drawEdfChart(row.canvas,channels,data,reportChannelColor(shown[0].id));
-
   });
-  drawReportInteraction(data);
 }
 
 function drawReportInteraction(data = reportPlotData()) {
   const view = reportPlot.view;
-  const cursor = reportPlot.cursor !== null && reportPlot.summary.sessions.some(s => !reportPlot.hiddenSessions.has(s.id)
-    && reportPlot.cursor >= s.start_ms && reportPlot.cursor < s.end_ms) ? reportPlot.cursor : null;
+  const time=reportPlot.cursor ?? reportPlot.pin;
+  const cursor = time!==null && time>=view[0] && time<view[1] && reportContainsTime(time) ? time : null;
+  const pinTime=reportPlot.pin===null ? '--:--:--' : reportTime(reportPlot.pin).slice(11);
+  const label=document.getElementById('reportPinTime');
+  if (label.textContent!==pinTime) label.textContent=pinTime;
+  const clear=document.getElementById('reportClearPin');
+  if (clear.disabled!==(reportPlot.pin===null)) clear.disabled=reportPlot.pin===null;
   const clock=cursor===null ? '' : reportTime(cursor).slice(11);
   const position = time => Math.max(0,Math.min(100,100*(time-view[0])/(view[1]-view[0])));
   const update = canvas => {
@@ -5463,14 +5988,23 @@ function reportPointerX(canvas, clientX) {
 
 function bindReportPlot(canvas) {
   if (!reportPlot.resizeObserver && typeof ResizeObserver === 'function') {
-    reportPlot.resizeObserver = new ResizeObserver(entries => {
-      if (reportPlot.view && entries.some(entry => entry.contentRect.width > 0 && entry.contentRect.height > 0)) scheduleReportDraw();
+    const resize = reportPlot.resizeObserver = new ResizeObserver(entries => {
+      if (resize === reportPlot.resizeObserver && reportPlot.view &&
+          entries.some(entry => entry.contentRect.width > 0 && entry.contentRect.height > 0)) scheduleReportDraw();
     });
-    reportPlot.resizeObserver.observe(document.getElementById('reportChartStack'));
-    reportPlot.resizeObserver.observe(document.getElementById('reportEventCard'));
+    resize.observe(document.getElementById('reportChartStack'));
+    resize.observe(document.getElementById('reportEventCard'));
+  }
+  if (!reportPlot.revealObserver && typeof IntersectionObserver === 'function') {
+    reportPlot.revealObserver = new IntersectionObserver((entries, observer) => {
+      if (observer === reportPlot.revealObserver && reportPlot.view && !reportPlot.redraw &&
+          entries.some(entry => entry.isIntersecting)) drawReportCanvases(reportPlotData(),true);
+    });
   }
   if (canvas.dataset.reportBound) return;
   canvas.dataset.reportBound = '1';
+  // Keep the layout stable even before a chart gets its first bitmap.
+  canvas.style.height = canvas.height + 'px';
   const surface = document.createElement('div'); surface.className = 'report-chart-surface';
   canvas.replaceWith(surface); surface.append(canvas);
   const overlay = document.createElement('div'); overlay.className = 'report-plot-overlay';
@@ -5495,7 +6029,7 @@ function bindReportPlot(canvas) {
     const minimum = 5/(logicalWidth-52);
     reportPlot.gesture = {canvas,mode,view:[...view],points:[...reportPlot.pointers.values()],
       initialView:reportPlot.gesture?.initialView || [...view],initialSerial:reportPlot.gesture?.initialSerial ?? reportPlot.serial,
-      minimum,selection:null,awaitDirection:e.pointerType === 'touch' && reportPlot.pointers.size === 1,
+      minimum,selection:null,tap:mode==='select',awaitDirection:e.pointerType === 'touch' && reportPlot.pointers.size === 1,
       origin:[e.clientX,e.clientY]};
     if (reportPlot.pointers.size === 2) for (const id of reportPlot.pointers.keys()) canvas.setPointerCapture(id);
     scheduleReportDraw(false,false);
@@ -5503,16 +6037,17 @@ function bindReportPlot(canvas) {
   const move = e => {
     if (reportLoading || !reportPlot.view) return;
     const gesture = reportPlot.gesture;
-    if (gesture?.canvas === canvas && gesture.awaitDirection) {
+    if (gesture?.canvas === canvas && gesture.tap) {
       const dx = Math.abs(e.clientX-gesture.origin[0]), dy = Math.abs(e.clientY-gesture.origin[1]);
-      if (dy >= 5 && dy > dx) { release(e,true); return; }
-      if (dx < 5) return;
-      gesture.awaitDirection = false;
-      canvas.setPointerCapture(e.pointerId);
+      if (Math.max(dx,dy)>=5) gesture.tap=false;
+      if (gesture.awaitDirection) {
+        if (dy >= 5 && dy > dx) { release(e,true); return; }
+        if (dx < 5) return;
+        gesture.awaitDirection = false;
+        canvas.setPointerCapture(e.pointerId);
+      }
     }
     const x = reportPointerX(canvas,e.clientX);
-    const range = reportPlot.view;
-    reportPlot.cursor = range[0]+x*(range[1]-range[0]);
     if (gesture && gesture.canvas === canvas && reportPlot.pointers.has(e.pointerId)) {
       reportPlot.pointers.set(e.pointerId,x);
       const points = [...reportPlot.pointers.values()], base = gesture.points, view = gesture.view;
@@ -5543,10 +6078,15 @@ function bindReportPlot(canvas) {
       setReportViewport(...gesture.initialView);
     } else {
       move(e);
+      if (reportPlot.gesture!==gesture) return;
       reportPlot.pointers.delete(e.pointerId);
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
       if (reportPlot.pointers.size) return;
       if (gesture.selection) setReportViewport(...gesture.selection);
+      else if (gesture.tap) {
+        const [from,to]=gesture.view, time=from+gesture.points[0]*(to-from);
+        if (reportContainsTime(time)) setReportPin(time);
+      }
       reportPlot.gesture = null;
     }
     if (reportPlot.pending) reportPlot.pending = {...reportPlot.pending,view:[...reportPlot.view],serial:reportPlot.serial};
@@ -5556,8 +6096,8 @@ function bindReportPlot(canvas) {
     const needsData = reportPlot.serial !== gesture.initialSerial
       && (!data || (data.requested_from_ms ?? data.from_ms) !== Math.floor(reportPlot.view[0])
         || (data.requested_to_ms ?? data.to_ms) !== Math.ceil(reportPlot.view[1]));
-    scheduleReportDraw(changed || needsData);
-    if (!reportPlot.request) drainReportSeries();
+    scheduleReportDraw(changed || needsData,!gesture.tap || changed || needsData);
+    if (!changed && !needsData) drainReportSeries();
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', e => release(e,true));
@@ -6237,6 +6777,7 @@ let configSection = 'network';
 
 function renderConfigFields(root, d, oxiSources = []) {
   root.innerHTML = '';
+  const setup = root.id.startsWith('setup-');
   var lastGroup = '';
   const category = key => {
     const index = CFG_SECTIONS.findIndex(section => section.keys.includes(key));
@@ -6244,12 +6785,10 @@ function renderConfigFields(root, d, oxiSources = []) {
   };
   const entries = Object.entries(d).sort((a,b) => category(a[0]) - category(b[0]));
   for (const [k,v] of entries) {
-    // Setup completion accepts only credentials; advanced access stays in Config.
-    if (root.id === 'setup-access' && !['http_user','http_pass'].includes(k)) continue;
     const categoryInfo = CFG_SECTIONS[category(k)];
-    if (!configStorageSupported && ['smb','sleephq'].includes(categoryInfo?.id)) continue;
+    if (!configStorageSupported && categoryInfo?.storage) continue;
     const group = categoryInfo?.id || 'other';
-    if (group !== lastGroup) {
+    if (!setup && group !== lastGroup) {
       lastGroup = group;
       const heading = document.createElement('h4');
       heading.className = 'config-section-title';
@@ -6259,8 +6798,8 @@ function renderConfigFields(root, d, oxiSources = []) {
     var row = document.createElement('div'); row.className = 'row';
     var isPass = categoryInfo?.secrets?.includes(k) || k.includes('pass') || k.includes('secret');
     var opts = categoryInfo?.options[k];
-    if (k === 'sleephq_oximetry_source') {
-      opts = [['', t('common.disabled')], ['auto', t('config.option.sleephq_oximetry_source.auto')], ['udp','UDP']];
+    if (k.endsWith('_oximetry_source')) {
+      opts = [['', t('common.disabled')], ['auto', t('config.option.' + k + '.auto')], ['udp','UDP']];
       for (const {id, name} of oxiSources) {
         if (!opts.some(o => o[0] === id)) opts.push([id, name || id]);
       }
@@ -6268,11 +6807,14 @@ function renderConfigFields(root, d, oxiSources = []) {
     }
     var label = document.createElement('label');
     var title = document.createElement('span');
-    uiText(title, uiMessage('config.label.' + k, {}, k));
+    const helpKey = 'config.help.' + k;
+    let labelKey = 'config.label.' + k;
+    if (setup) labelKey = UI_CATALOGS.en['setup.field.' + k] ? 'setup.field.' + k : helpKey;
+    uiText(title, uiMessage(labelKey, {}, k));
     label.appendChild(title);
-    if (UI_CATALOGS.en['config.help.' + k]) {
+    if (!setup && UI_CATALOGS.en[helpKey]) {
       var help = document.createElement('small');
-      uiText(help, uiMessage('config.help.' + k));
+      uiText(help, uiMessage(helpKey));
       label.appendChild(help);
     }
     row.appendChild(label);
@@ -6288,7 +6830,7 @@ function renderConfigFields(root, d, oxiSources = []) {
         var option = document.createElement('option');
         option.value = o[0];
         uiText(option, o[1] == null ? uiMessage('config.unknown', {value:o[0]}) :
-          k === 'sleephq_oximetry_source' || (k === 'ui_language' && o[0] !== 'auto') ? o[1] :
+          k.endsWith('_oximetry_source') || (k === 'ui_language' && o[0] !== 'auto') ? o[1] :
           uiMessage('config.option.' + k + '.' + o[0], {}, o[1]));
         control.appendChild(option);
       });
@@ -6510,38 +7052,40 @@ function confirmAccessChange(root, changes) {
   return confirm(t('config.confirmAccess'));
 }
 
-function collectConfigChanges(root) {
+function collectConfigChanges(root, includeUnchanged = false) {
   const changes = {};
   const fields = root.querySelectorAll('[data-key]');
   fields.forEach(inp => {
     if (inp.dataset.pass) {
       if (inp.getAttribute('data-dirty')) changes[inp.dataset.key] = inp.value;
     } else {
-      if (inp.value !== inp.dataset.orig) changes[inp.dataset.key] = inp.value;
+      if (includeUnchanged || inp.value !== inp.dataset.orig) changes[inp.dataset.key] = inp.value;
     }
   });
   return changes;
 }
 
-async function loadConfigFields(root, section, messageId) {
+async function loadConfigFields(root, section, messageId, keys = null) {
   if (root.dataset.loading === '1' || root.dataset.saving === '1') return;
   root.dataset.loading = '1';
   delete root.dataset.stale;
   try {
     const r = await api('/api/config' + (section ? '?section=' + encodeURIComponent(section) : ''));
     if (!r) { root.dataset.stale = '1'; return; }
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'config_read_failed');
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'config_read_failed');
+    const d = keys ? Object.fromEntries(Object.entries(data).filter(([key]) => keys.includes(key))) : data;
     let sources = [];
-    if (configStorageSupported && Object.hasOwn(d, 'sleephq_oximetry_source')) {
+    if (configStorageSupported && Object.keys(d).some(k => k.endsWith('_oximetry_source'))) {
       try {
         const result = await api('/api/export?sources=1');
         if (result?.ok) sources = (await result.json()).oximetry_sources || [];
       } catch (_) { /* Saved and built-in choices remain available. */ }
     }
     const drafts = collectConfigChanges(root);
-    if (drafts.sleephq_oximetry_source && !sources.some(s => s.id === drafts.sleephq_oximetry_source))
-      sources.push({id:drafts.sleephq_oximetry_source});
+    for (const [k, id] of Object.entries(drafts)) {
+      if (k.endsWith('_oximetry_source') && id && !sources.some(s => s.id === id)) sources.push({id});
+    }
     renderConfigFields(root, d, sources);
     root.querySelectorAll('[data-key]').forEach(input => {
       if (!Object.hasOwn(drafts, input.dataset.key)) return;
@@ -6567,7 +7111,7 @@ async function loadConfig(selected = configSection) {
   const container = document.getElementById('configFields');
   if (!categories.children.length) {
     for (const section of CFG_SECTIONS) {
-      if (!configStorageSupported && ['smb','sleephq'].includes(section.id)) continue;
+      if (!configStorageSupported && section.storage) continue;
       if (section.id === 'vpn' && lastStatus.vpn_mode === undefined) continue;
       const button = document.createElement('button');
       uiText(button, uiMessage('config.section.' + section.id, {}, section.label));
@@ -6684,12 +7228,25 @@ function syncStorageTimestamp(epochSeconds) {
 
 let exportsSnapshot = null;
 let exportsFresh = false;
+let setupTest = null;
 const syncRequests = new Set();
 const syncRequestErrors = new Map();
+
+const syncWaitLabels = {
+  offline:'sync.waitingWifi', network:'sync.waitingWifi', not_idle:'sync.waitingStandby',
+  usb_storage_active:'sync.waitingUsb', sd_unavailable:'error.sd_unavailable', unavailable:'sync.unavailable',
+  queued:'sync.state.pending', export_queue:'sync.waitingExport', foreground:'error.foreground',
+  storage_busy:'sync.waitingStorage', sd_write_wait:'sync.waitingStorage',
+  sd_io_wait:'sync.waitingStorage', sd_reader_wait:'sync.waitingDownload',
+  firmware:'sync.waitingFirmware', backlog:'sync.waitingBacklog', retry_backoff:'sync.waitingRetry',
+  rate_limit:'sync.waitingLimit', import_status:'sync.processing'
+};
 
 function syncCardStatus(id, state, fresh, requestError) {
   const syncError = requestError?.check ? null : requestError?.error ?? requestError;
   const errors = [syncError, state.error,
+    state.failed_days && state.failed_reason, state.failed_root_files && state.failed_root_reason,
+    state.failed_oximetry_files && state.failed_oximetry_reason,
     state.backlog_state === 'error' ? state.backlog_error : '']
     .filter((error, index, all) => error && all.indexOf(error) === index).map(uiError);
   const reason = uiMessage('common.value', {value:{items:errors, separator:'; '}});
@@ -6700,34 +7257,41 @@ function syncCardStatus(id, state, fresh, requestError) {
   if (state.backlog_state === 'unconfigured' || state.sync_blocked === 'not_configured')
     return result('sync.configureFirst');
   if (state.state === 'unsupported') return result('sync.state.unsupported');
+  if (state.retry_reason === 'credentials') return result('sync.checkCredentials', 'error');
+  if (state.retry_reason === 'directory_access') return result('sync.checkDirectory', 'error');
+  if (state.retry_reason === 'write_access') return result('sync.checkWriteAccess', 'error');
+  if (state.retry_pending) {
+    if (state.retry_reason === 'tls_heap') return result('sync.waitingMemory');
+    if (state.retry_at_epoch) return result('sync.retryAt', '', {time:syncStorageTimestamp(state.retry_at_epoch).slice(11, 16)});
+    if (Object.hasOwn(syncWaitLabels, state.sync_blocked)) return result(syncWaitLabels[state.sync_blocked]);
+    return result('sync.waitingRetry');
+  }
   if (state.state === 'error' || state.error || state.backlog_state === 'error')
     return result('sync.failed', 'error');
-  const waits = {offline:'sync.waitingWifi', not_idle:'sync.waitingStandby',
-    usb_storage_active:'sync.waitingUsb', sd_unavailable:'error.sd_unavailable', unavailable:'sync.unavailable'};
-  if (waits[state.sync_blocked]) return result(waits[state.sync_blocked]);
+  if (Object.hasOwn(syncWaitLabels, state.sync_blocked)) return result(syncWaitLabels[state.sync_blocked]);
   if (['working','pending'].includes(state.state)) {
     const activity = state.activity || {};
-    const waiting = {queued:'sync.state.pending', export_queue:'sync.waitingExport',
-      storage_busy:'sync.waitingStorage', sd_write_wait:'sync.waitingStorage',
-      sd_io_wait:'sync.waitingStorage', sd_reader_wait:'sync.waitingDownload',
-      network:'sync.waitingWifi', standby:'sync.waitingStandby', usb:'sync.waitingUsb',
-      retry_backoff:'sync.waitingRetry'};
-    if (waiting[activity.wait]) return result(waiting[activity.wait], '', {}, activity.file || '');
+    if (activity.wait && activity.wait !== 'working') {
+      const label = Object.hasOwn(syncWaitLabels, activity.wait) ? syncWaitLabels[activity.wait] : 'sync.state.pending';
+      return result(label, '', {}, activity.file || '');
+    }
     if (state.state === 'working') {
       const phase = 'sync.phase.' + activity.phase;
       return result(Object.hasOwn(UI_CATALOGS.en, phase) ? phase : 'sync.state.working',
         'active', {}, activity.file || '');
     }
   }
-  if (state.retry_pending) return result('sync.waitingRetry');
   if (state.state === 'idle' && state.warning) {
     const warnings = [];
     if (state.invalid_journals)
       warnings.push(result('sync.invalidJournals', '', {count:state.invalid_journals, date:state.first_invalid_day}));
     if (state.failed_days)
       warnings.push(result('sync.failedDays', '', {count:state.failed_days, date:state.first_failed_day}));
+    if (state.failed_root_files)
+      warnings.push(result('sync.failedRoots', '', {count:state.failed_root_files, file:state.first_failed_root}));
     if (state.failed_oximetry_files)
       warnings.push(result('sync.failedOximetry', '', {count:state.failed_oximetry_files, date:state.first_failed_oximetry_day}));
+    if (state.oximetry_requires_premium) warnings.push(result('sync.oximetryPremium'));
     if (warnings.length === 1) return warnings[0];
     if (warnings.length) return result('common.value', '', {value:{items:warnings.map(w => w.message), separator:' '}});
   }
@@ -6760,14 +7324,14 @@ function createSyncCards() {
       <div class="btn-row sync-actions">
         <button class="btn btn-accent" data-sync="start" data-i18n="sync.start"></button>
         <button class="btn" data-sync="edit" data-i18n="common.edit"></button>
-        <button class="btn" data-sync="check" data-i18n="${id === 'smb' ? 'sync.checkShare' : 'sync.checkAccount'}" aria-describedby="${id}CheckResult"></button>
+        <button class="btn" data-sync="check" data-i18n="sync.check" aria-describedby="${id}CheckResult"></button>
         <span id="${id}CheckResult" data-sync="check-result" role="status" aria-live="polite" aria-atomic="true" tabindex="0"></span>
       </div>
       <details class="sync-details" data-sync="details"><summary data-i18n="sync.details"></summary>
         <h4 class="sync-run-heading"><span data-i18n="sync.lastRun"></span><span data-sync="run-result" tabindex="0"></span></h4>
         <div class="time-row"><span class="label" data-i18n="sync.uploadedFiles"></span><span class="value" data-sync="uploaded"></span></div>
         <div class="time-row"><span class="label" data-i18n="sync.skippedFiles"></span><span class="value" data-sync="skipped"></span></div>
-        ${state.import_id !== undefined ? '<div class="time-row"><span class="label" data-i18n="sync.attachedFiles"></span><span class="value" data-sync="attached"></span></div>' : ''}
+        ${state.import_id !== undefined && state.files_attached !== undefined ? '<div class="time-row"><span class="label" data-i18n="sync.attachedFiles"></span><span class="value" data-sync="attached"></span></div>' : ''}
         <h4 data-i18n="sync.waitingToSync"></h4>
         <div class="time-row"><span class="label" data-i18n="sync.sessionCount"></span><span class="value" data-sync="pending-sessions"></span></div>
         <div class="time-row"><span class="label" data-i18n="sync.fileCount"></span><span class="value" data-sync="pending-files"></span></div>
@@ -6790,6 +7354,7 @@ function createSyncCards() {
 }
 
 function renderExports(changed = null) {
+  if (setupTest && (!changed || changed[setupTest.destination]?.test)) renderSetupTest();
   const data = exportsSnapshot;
   if (!data) return;
   const supported = data.supported === true;
@@ -7387,7 +7952,7 @@ async function sendCmd() {
   cmdHistory.push(cmd); histIdx = cmdHistory.length; inp.value = '';
   cmdLog('> ' + cmd, 'var(--text-dim)');
   try {
-    const r = await api('/api/cmd', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd})});
+    const r = await postDeviceCmd(cmd);
     if (!r) return;
     const d = await r.json();
     if (d.error || (d.ok !== true && d.ok !== 'true'))
@@ -7408,13 +7973,19 @@ let otaNotes = null;
 let espSubmitting = false, espReady = false, espUnconfirmed = null;
 
 function appendReleaseNotesInline(parent, value) {
-  const token = /(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g;
+  const token = /\*\*[^*]+\*\*|\x60[^\x60]+\x60|<(https:\/\/[\w.-]+\/[\w./+-]+)>/g;
   let offset = 0, match;
   while ((match = token.exec(value)) !== null) {
     parent.append(document.createTextNode(value.slice(offset, match.index)));
-    const element = document.createElement(match[0][0] === '`' ? 'code' : 'strong');
-    const trim = match[0][0] === '`' ? 1 : 2;
+    const type = match[1] ? 'a' : match[0][0] === '`' ? 'code' : 'strong';
+    const element = document.createElement(type);
+    const trim = type === 'strong' ? 2 : 1;
     element.textContent = match[0].slice(trim, -trim);
+    if (match[1]) {
+      element.href = match[1];
+      element.target = '_blank';
+      element.rel = 'noopener noreferrer';
+    }
     parent.append(element);
     offset = token.lastIndex;
   }

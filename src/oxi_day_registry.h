@@ -107,22 +107,25 @@ private:
 class ExportCatalog {
 public:
     using Lookup = V6::RecordingIndex::Lookup;
+    struct FreePage { void operator()(V6::Page *p) const { aircannect::Memory::free(p); } };
+    using PagePtr = std::unique_ptr<V6::Page, FreePage>;
     bool open(const SdStorage::Session &sd, ReportOximetry::Identity expected);
     void release_pages(V6::UtcIndex::Cursor &cursor);
-    // Resume with the last returned original. Order matches the export
-    // receipts: source ascending, folder date descending, filename ascending.
-    // Stop before crossing a source that still has older dates to visit.
+    void swap_utc_page(PagePtr &page) { utc_page_.swap(page); }
+    // Inventories can drain a source's receipt bank. For transfers,
+    // merge sources by decreasing date, then source and filename.
+    enum class Order { Source, Newest };
     Lookup after(const SdStorage::Session &sd, V6::RecordingRow &key, ReportOximetry::Original &out,
-                 uint32_t first = 0, uint32_t last = UINT32_MAX, const char *through_source = nullptr);
+                 uint32_t first = 0, uint32_t last = UINT32_MAX, const char *through_source = nullptr,
+                 Order order = Order::Source);
     Lookup in_day(const SdStorage::Session &sd, const OxiExport::Day &day,
                   V6::RecordingRow &key, ReportOximetry::Original &out);
     Lookup overlap(const SdStorage::Session &sd, V6::UtcIndex::Cursor &cursor, int64_t from, int64_t to,
                    ReportOximetry::Original &out, uint32_t &token);
 private:
-    struct Pages { V6::Page path, utc; };
-    bool ensure_pages();
+    static bool ensure_page(PagePtr &page);
     bool resolve(fs::FS &fs, const V6::Interval &interval, ReportOximetry::Original &out);
-    std::unique_ptr<Pages, decltype(&aircannect::Memory::free)> pages_{nullptr, aircannect::Memory::free};
+    PagePtr path_page_, utc_page_;
     V6::Ref paths_{}, utc_{}, bindings_{};
     ReportOximetry::Identity archive_{};
     DeviceBinding binding_{};
@@ -150,6 +153,7 @@ struct Append;
 struct RingClocks {
     Append &tx;
     using Select = ReportOximetry::ClockSelection;
+    uint8_t *json_buffer(size_t length);
     bool source(const char *name, ClockSource &value, bool &found, bool write);
     bool forget(const char *source);
     bool erase_source(const char *source);
@@ -171,8 +175,16 @@ struct ClockFold {
     RingClocks &index;
     const char *source;
     ClockSource &identity;
-    struct Entry { ClockChoice fact; uint64_t key; uint16_t order; bool listed; };
+    struct Entry {
+        ClockChoice fact;
+        // A 14-digit ID or millisecond timestamp leaves a byte for the
+        // original position and group. Keep all 96 rows within 4608 bytes.
+        uint64_t key : 56;
+        uint64_t order : 7;
+        uint64_t listed : 1;
+    };
     Entry rows[96];
+    static_assert(sizeof(Entry) <= 48 && sizeof(rows) / sizeof(Entry) <= 128);
     unsigned used=0;
     uint64_t high[2]{UINT64_MAX,UINT64_MAX};
     bool observe(OxiArchive::Turn &sd, const ClockChoice &fact, std::string_view ids);
@@ -183,7 +195,7 @@ struct ClockFold {
 struct Append {
     V6::Root current{}, previous{}, next{};
     V6::Seal seal{}, older{};
-    V6::Page node, split, leaf, published_root;
+    V6::Page node, split, leaf;
     V6::DayReader::Cursor checked_day{};
     // Month numbers start at 1970; a uint16_t EDF day spans <180 years.
     uint8_t dirty_months[180 * 12 / 8]{};
@@ -210,7 +222,7 @@ struct Append {
     bool clock_windows(const EdfCatalog::Status &catalog, ScanPage<Scope,8> *candidates);
     EdfCatalog::AlignmentWait *metadata_wait = nullptr;
     bool *capacity_failed = nullptr;
-    OxiExport::Changes export_changes;
+    OxiExport::Changes published_changes, export_changes;
     bool export_full = false, exports_inventoried = false, export_projection_failed = false;
     uint32_t export_files = 0, export_unknown = 0, export_inventory_files = 0;
     void export_path(const char *path);

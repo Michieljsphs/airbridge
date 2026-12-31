@@ -338,15 +338,28 @@ constexpr char PageBindings[] = "/airbridge/oxi-index/bind.v6";
 constexpr char PageWindows[] = "/airbridge/oxi-index/edf.v6";
 constexpr unsigned BindingsPerPage = V6::PayloadBytes / sizeof(DeviceBinding);
 
-template<class F> bool with_file(fs::FS &fs, const char *path, int flags, F op) {
+int open_index(fs::FS &fs, const char *path, int flags) {
 #ifdef AB_OXI_RESTART_PROBE
     if (auto *p = OxiRestartProbe::current()) ++p->opens;
 #endif
-    int fd = open_file(fs, path, flags);
+    return open_file(fs, path, flags);
+}
+template<class F> bool with_file(fs::FS &fs, const char *path, int flags, F op) {
+    int fd = open_index(fs, path, flags);
     if (fd < 0) return false;
     const bool ok = op(fd);
     return !::close(fd) && ok;
 }
+V6::UtcIndex::Lookup next_interval(fs::FS &fs, V6::Ref utc, int64_t from, int64_t to,
+                                   V6::UtcIndex::Cursor &cursor, V6::Page &page, V6::Interval &out) {
+    V6::UtcIndex::Reader reader{-1, [](void *ctx) {
+        return open_index(*static_cast<fs::FS *>(ctx), PageUtc, O_RDONLY);
+    }, &fs};
+    const auto result = V6::UtcIndex::next(reader,utc,from,to,cursor,page,out);
+    if (reader.fd >= 0 && ::close(reader.fd)) return V6::UtcIndex::Lookup::Error;
+    return result;
+}
+
 template<class F> bool with_month(fs::FS &fs, unsigned number, int flags, F op) {
     char path[48];
     snprintf(path, sizeof(path), "/airbridge/oxi-index/m%04u.v6", number);
@@ -594,23 +607,24 @@ V6::DayReader::Lookup ReportDay::read(const Session &sd, const V6::DayReader::Mo
     return restore_block(row, row.stride ? &b : nullptr, out) ? Lookup::Found : Lookup::Error;
 }
 
-bool ExportCatalog::ensure_pages() {
-    if (pages_) return true;
-    auto *memory = aircannect::Memory::alloc_large(sizeof(Pages), false);
+bool ExportCatalog::ensure_page(PagePtr &page) {
+    if (page) return true;
+    auto *memory = aircannect::Memory::alloc_large(sizeof(V6::Page), false);
     if (!memory) return false;
-    pages_.reset(new (memory) Pages);
+    page.reset(new (memory) V6::Page);
     return true;
 }
 
 void ExportCatalog::release_pages(V6::UtcIndex::Cursor &cursor) {
-    pages_.reset();
+    path_page_.reset();
+    utc_page_.reset();
     cached_path_ = false;
-    cursor.reload = cursor.root.generation && !cursor.ended;
+    cursor.reload = true;
 }
 
 bool ExportCatalog::open(const Session &sd, Identity expected) {
     using namespace V6;
-    if (!expected.id || !expected.sequence || !ensure_pages()) return false;
+    if (!expected.id || !expected.sequence || !ensure_page(path_page_)) return false;
     archive_ = expected;
     cached_path_ = false;
     binding_key_ = 0;
@@ -619,9 +633,9 @@ bool ExportCatalog::open(const Session &sd, Identity expected) {
         if (!with_file(fs, PageSeal, O_RDONLY, [&](int fd) { return read_seals(fd, now, older) == Open::Ready; }) ||
             now.archive != expected.id || now.root.generation != expected.sequence || now.epoch != card_epoch()) return false;
         return with_file(fs, PageRoot, O_RDONLY, [&](int fd) {
-            return read_root(fd, now, pages_->path) && pages_->path.get(offsetof(Root, paths), &paths_, sizeof(paths_)) &&
-                   pages_->path.get(offsetof(Root, utc), &utc_, sizeof(utc_)) &&
-                   pages_->path.get(offsetof(Root, bindings), &bindings_, sizeof(bindings_)) &&
+            return read_root(fd, now, *path_page_) && path_page_->get(offsetof(Root, paths), &paths_, sizeof(paths_)) &&
+                   path_page_->get(offsetof(Root, utc), &utc_, sizeof(utc_)) &&
+                   path_page_->get(offsetof(Root, bindings), &bindings_, sizeof(bindings_)) &&
                    paths_.generation <= expected.sequence && utc_.generation <= expected.sequence &&
                    bindings_.generation <= expected.sequence && bool(paths_.generation) == bool(utc_.generation);
         });
@@ -635,7 +649,7 @@ bool ExportCatalog::resolve(fs::FS &fs, const V6::Interval &v, Original &out) {
         v.filename[sizeof(v.filename)-1] || live != !v.binding) return false;
     if (v.binding && v.binding != binding_key_) {
         cached_path_ = false;
-        if (!read_binding(bindings_, v.binding, pages_->path, binding_, [&](V6::Ref ref, V6::Page &page) {
+        if (!read_binding(bindings_, v.binding, *path_page_, binding_, [&](V6::Ref ref, V6::Page &page) {
             return load_binding(fs, ref, page);
         })) return false;
         binding_key_ = v.binding;
@@ -646,59 +660,76 @@ bool ExportCatalog::resolve(fs::FS &fs, const V6::Interval &v, Original &out) {
 }
 
 ExportCatalog::Lookup ExportCatalog::after(const Session &sd, V6::RecordingRow &key, Original &out,
-                                          uint32_t first, uint32_t last, const char *through_source) {
+                                          uint32_t first, uint32_t last, const char *through_source, Order order) {
     if (!paths_.generation) return Lookup::Missing;
+    const bool newest = order == Order::Newest;
+    if (newest && *key.source && key.folder_date < first) return Lookup::Missing;
     if (through_source && key.folder_date < first && !strcmp(key.source, through_source))
         return Lookup::Missing;
-    if (!ensure_pages()) return Lookup::Error;
+    if (!ensure_page(path_page_)) return Lookup::Error;
     Lookup result = Lookup::Error;
     const bool ok = sd.run([&](fs::FS &fs) {
         return with_file(fs, PagePaths, O_RDONLY, [&](int fd) {
             auto row = key;
             auto seek = [&](bool earlier) {
-                result = V6::RecordingIndex::adjacent(fd, paths_, row, earlier, pages_->path, cached_path_);
+                result = V6::RecordingIndex::adjacent(fd, paths_, row, earlier, *path_page_, cached_path_);
                 return result == Lookup::Found;
             };
             bool found = false;
             if (*key.source && key.folder_date >= first) {
                 if (seek(false) && !strcmp(row.source,key.source) && row.folder_date == key.folder_date) found = true;
                 if (result == Lookup::Error) return false;
-                if (!found && key.folder_date > first) {
+                if (!found && !newest && key.folder_date > first) {
                     row = key; row.filename[0] = 0;
                     found = seek(true) && !strcmp(row.source,key.source) && row.folder_date >= first;
                     if (result == Lookup::Error) return false;
                     if (found) row.filename[0] = 0;
                 }
             }
-            if (!found) row = key;
+            if (!found) row = newest ? V6::RecordingRow{} : key;
+            V6::RecordingRow best{};
             while (!found) {
                 row.folder_date = UINT32_MAX;
-                if (!seek(false)) return result == Lookup::Missing;
+                if (!seek(false)) {
+                    if (result == Lookup::Error || !*best.source) return result == Lookup::Missing;
+                    row = best;
+                    break;
+                }
                 if (through_source && strcmp(row.source, through_source) > 0) {
                     result = Lookup::Missing;
                     return true;
                 }
                 const auto next_source = row;
-                row.folder_date = last == UINT32_MAX ? last : last+1;
+                // In date order only later sources may still have files
+                // on the cursor date. Seek by folder, not by recording.
+                const uint32_t limit = newest && *key.source
+                    ? key.folder_date - (strcmp(row.source, key.source) <= 0) : last;
+                row.folder_date = limit == UINT32_MAX ? limit : limit+1;
                 row.filename[0] = 0;
                 if (!seek(true) && result == Lookup::Error) return false;
                 found = result == Lookup::Found && !strcmp(next_source.source,row.source) && row.folder_date >= first;
-                if (found) row.filename[0] = 0;
-                else row = next_source;
+                if (found) {
+                    row.filename[0] = 0;
+                    if (!newest) break;
+                    if (row.folder_date > best.folder_date) best = row;
+                    if (row.folder_date == key.folder_date || row.folder_date == last) break;
+                }
+                found = false;
+                row = next_source;
             }
             if (!*row.filename && !seek(false)) return false;
             key = row;
             return resolve(fs, V6::Interval::from(row), out);
         });
     });
-    if (!ok) ReportOximetry::index_damaged(archive_,pages_->path.invalid);
+    if (!ok) ReportOximetry::index_damaged(archive_,path_page_->invalid);
     return ok ? result : Lookup::Error;
 }
 
 ExportCatalog::Lookup ExportCatalog::in_day(const Session &sd, const OxiExport::Day &day,
                                             V6::RecordingRow &key, Original &out) {
     if (!paths_.generation) return Lookup::Missing;
-    if (!ensure_pages()) return Lookup::Error;
+    if (!ensure_page(path_page_)) return Lookup::Error;
     if (strcmp(key.source,day.source) || key.folder_date!=day.date) {
         key={}; strcpy(key.source,day.source); key.folder_date=day.date; cached_path_=false;
     }
@@ -706,32 +737,30 @@ ExportCatalog::Lookup ExportCatalog::in_day(const Session &sd, const OxiExport::
     const bool ok=sd.run([&](fs::FS &fs) {
         return with_file(fs,PagePaths,O_RDONLY,[&](int fd) {
             auto row=key;
-            result=V6::RecordingIndex::adjacent(fd,paths_,row,false,pages_->path,cached_path_);
+            result=V6::RecordingIndex::adjacent(fd,paths_,row,false,*path_page_,cached_path_);
             if (result!=Lookup::Found) return result==Lookup::Missing;
             if (strcmp(row.source,day.source) || row.folder_date!=day.date) { result=Lookup::Missing; return true; }
             key=row;
             return resolve(fs,V6::Interval::from(row),out);
         });
     });
-    if (!ok) ReportOximetry::index_damaged(archive_,pages_->path.invalid);
+    if (!ok) ReportOximetry::index_damaged(archive_,path_page_->invalid);
     return ok ? result : Lookup::Error;
 }
 
 ExportCatalog::Lookup ExportCatalog::overlap(const Session &sd, V6::UtcIndex::Cursor &cursor,
                                             int64_t from, int64_t to, Original &out, uint32_t &token) {
     if (!utc_.generation) return Lookup::Missing;
-    if (!ensure_pages()) return Lookup::Error;
+    if (!ensure_page(path_page_) || !ensure_page(utc_page_)) return Lookup::Error;
     Lookup result = Lookup::Error;
     const bool ok = sd.run([&](fs::FS &fs) {
-        return with_file(fs, PageUtc, O_RDONLY, [&](int fd) {
-            V6::Interval v;
-            result = V6::UtcIndex::next(fd,utc_,from,to,cursor,pages_->utc,v);
-            if (result != Lookup::Found) return result == Lookup::Missing;
-            token = v.token;
-            return resolve(fs,v,out);
-        });
+        V6::Interval v;
+        result = next_interval(fs,utc_,from,to,cursor,*utc_page_,v);
+        if (result != Lookup::Found) return result == Lookup::Missing;
+        token = v.token;
+        return resolve(fs,v,out);
     });
-    if (!ok) ReportOximetry::index_damaged(archive_,pages_->utc.invalid != V6::Kind{} ? pages_->utc.invalid : pages_->path.invalid);
+    if (!ok) ReportOximetry::index_damaged(archive_,utc_page_->invalid != V6::Kind{} ? utc_page_->invalid : path_page_->invalid);
     return ok ? result : Lookup::Error;
 }
 
@@ -938,6 +967,12 @@ bool update_candidate(ClockTree &t,const char *source,const char *id,int64_t loc
     link.when=when;
     return t.save(link) && t.save(r);
 }
+}
+
+uint8_t *RingClocks::json_buffer(size_t length) {
+    // Link and block edits use leaf only inside their SD operation. The
+    // cursors that survive it use node, split and the two sweep pages.
+    return length <= sizeof(tx.leaf.bytes) ? tx.leaf.bytes : nullptr;
 }
 
 bool RingClocks::source(const char *name, ClockSource &value, bool &found, bool write) {
@@ -1304,10 +1339,11 @@ bool Append::start(const Session &sd, Identity expected, bool *capacity_failed, 
         if (seal.root.generation) {
             if ((expected.id && (expected.id != seal.archive || expected.sequence != seal.root.generation)) ||
                 !with_file(fs, PageRoot, O_RDONLY, [&](int fd) {
-                    return read_root(fd, seal, published_root) && published_root.get(0, &current, sizeof(current)) &&
-                        published_root.get(Root::ExportChangesOffset, &export_changes, sizeof(export_changes)) &&
+                    return read_root(fd, seal, node) && node.get(0, &current, sizeof(current)) &&
+                        node.get(Root::ExportChangesOffset, &published_changes, sizeof(published_changes)) &&
                         (!older.root.generation || (read_root(fd, older, node) && node.get(0, &previous, sizeof(previous))));
                 })) return false;
+            memcpy(&export_changes, &published_changes, sizeof(export_changes));
         } else if (expected.id) return false;
         const auto epoch = card_epoch();
         verified_epoch = seal.epoch == epoch;
@@ -1433,10 +1469,8 @@ static bool select_ring_window(OxiArchive::Turn &sd, V6::Ref utc, V6::Page &page
         Interval v{};
         UtcIndex::Lookup found;
         if (!sd.run([&](fs::FS &fs) {
-            return with_file(fs, PageUtc, O_RDONLY, [&](int fd) {
-                found = UtcIndex::next(fd, utc, a.first*1000, a.end*1000, cursor, page, v);
-                return found != UtcIndex::Lookup::Error;
-            });
+            found = next_interval(fs,utc,a.first*1000,a.end*1000,cursor,page,v);
+            return found != UtcIndex::Lookup::Error;
         })) return false;
         if (found == UtcIndex::Lookup::Missing) return true;
         if (v.type != RecordingType::Bin) continue;
@@ -1689,16 +1723,16 @@ bool Append::inventory(bool clocks, const char *only,
         };
         if (clocks) {
             row.type = RecordingType::ClockFile;
-            if (!clock_files(dir + "/clock",true,capacity_failed,[&](const auto &, uint32_t ym, const FileMeta &f) {
+            if (!clock_files<true>(dir + "/clock",capacity_failed,[&](const auto &, uint32_t ym, const FileMeta &f) {
                 file(f); row.folder_date=ym;
                 return merge(&row,false,false);
             })) return false;
         } else if (!recording_days_with_revisions(dir,only_day,capacity_failed,[&](const char *day, uint32_t revision) {
             Items<FileMeta> files;
-            if (!file_metadata(OximetryCsv::day_directory(dir,day),files,[&](std::string_view name) {
+            if (!file_metadata(OximetryCsv::day_directory(dir,day),[&](std::string_view name) {
                 if (name.size()==22 && name.substr(18)==".rev") name.remove_suffix(4);
                 return OxiExport::recording(source,day,name) != OxiExport::Kind::Other;
-            },capacity_failed)) return false;
+            },[&](const FileMeta &f) { return files.push(f,capacity_failed); })) return false;
             if (files.count > 1) std::sort(files.p, files.p + files.count,
                 [](const FileMeta &a, const FileMeta &b) { return strcmp(a.text,b.text)<0; });
             row.folder_date = strtoul(day,nullptr,10);
@@ -1825,11 +1859,12 @@ bool Append::rebind_ring(const Session &sd, const V6::RecordingRow &prior, const
                 if (!leaf.get(slot*sizeof(link), &link, sizeof(link)) || !link.block_id || link.reserved) return false;
                 if (link.block_id == last) continue;
                 unsigned date;
-                const auto month = month_of(link.day, &date);
+                const auto *month = current.month(month_of(link.day, &date));
                 access.day = link.day;
                 BlockRow row;
                 Part part;
-                if (reader.find(published_root, month, date, link.day, link.block_id, row) != DayReader::Lookup::Found ||
+                if (!month || reader.find({seal.root.generation, *month}, date, link.day,
+                                          link.block_id, row) != DayReader::Lookup::Found ||
                     row.identity_key != prior.identity_key || !restore_block(row, &bindings.p[prior.identity_key-1], part) ||
                     strcmp(part.path, clock.path)) return false;
                 strlcpy(part.peer, clock.peer, sizeof(part.peer));
@@ -1969,11 +2004,12 @@ bool Append::add(const Session &sd, Parts &parts, uint32_t binding, bool changed
                     const auto day = block_days(b).first;
                     access.day = day;
                     unsigned date;
-                    const auto month = month_of(day, &date);
+                    const auto *month = current.month(month_of(day, &date));
+                    if (!month) { equal = false; break; }
                     bool wrap = checked_day.started && checked_day.date == day;
                     for (;;) {
                         BlockRow old;
-                        const auto got = reader.next(published_root, month, date, day, checked_day, old);
+                        const auto got = reader.next({seal.root.generation, *month}, date, day, checked_day, old);
                         if (got == DayReader::Lookup::Error) return false;
                         if (got == DayReader::Lookup::Missing) {
                             if (!wrap) { equal = false; break; }
@@ -2000,10 +2036,11 @@ bool Append::add(const Session &sd, Parts &parts, uint32_t binding, bool changed
                 RecordingRow old{}, stored{};
                 auto prior = [&](RecordingRef link, BlockRow &row) {
                     unsigned date;
-                    const auto month = month_of(link.day, &date);
+                    const auto *month = current.month(month_of(link.day, &date));
                     DayAccess access{fs,link.day,damage};
                     DayReader reader{node, split, read_month_page, &access};
-                    return reader.find(published_root, month, date, link.day, link.block_id, row) == DayReader::Lookup::Found;
+                    return month && reader.find({seal.root.generation, *month}, date, link.day,
+                                                link.block_id, row) == DayReader::Lookup::Found;
                 };
                 return stage_recording_index(index, fd, current, gen, next, parts, binding, changed, leaf,
                     [](void *ctx, RecordingRef link, BlockRow &row) {
@@ -2148,8 +2185,7 @@ bool Append::commit(const Session &sd, uint32_t ring_files, uint32_t live_files,
         current.inventory_format == next.inventory_format && current.edf_generation == next.edf_generation &&
         current.zone_crc == next.zone_crc && current.csv_rules == next.csv_rules &&
         !memcmp(&current.export_days,&next.export_days,sizeof(next.export_days)) &&
-        !memcmp(published_root.bytes + sizeof(Envelope) + Root::ExportChangesOffset,
-                &export_changes,sizeof(export_changes)) &&
+        !memcmp(&published_changes,&export_changes,sizeof(export_changes)) &&
         current.edf_windows.generation == next.edf_windows.generation &&
         !memcmp(&current.clock_files,&next.clock_files,sizeof(next.clock_files)) &&
         !memcmp(&current.clocks,&next.clocks,sizeof(next.clocks)) &&

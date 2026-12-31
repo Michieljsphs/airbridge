@@ -1,0 +1,97 @@
+name: Pages
+
+on:
+  workflow_run:
+    workflows: [firmware]
+    types: [completed]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      dev_artifact_id:
+        description: OTA files from the development firmware job
+        type: string
+        required: true
+
+permissions: {}
+
+# Each deployment replaces the entire site, including both OTA channels.
+concurrency:
+  group: github-pages
+  queue: max
+
+jobs:
+  build:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download USB and OTA files from the latest release
+        id: stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          gh release download "$tag" --dir "$RUNNER_TEMP/release" \
+            --pattern '*-initial.zip' --pattern airbridge-release.json \
+            --pattern 'airbridge-*.bin' --pattern 'airbridge-*.bin.zlib' \
+            --pattern 'airbridge-*-RELEASE_NOTES.md' --pattern SHA256SUMS
+          (cd "$RUNNER_TEMP/release" && sha256sum --check --ignore-missing SHA256SUMS)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Add the new development build
+        if: inputs.dev_artifact_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.dev_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/dev
+
+      - name: Read the Pages site URL
+        if: inputs.dev_artifact_id == ''
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Preserve the published development build
+        if: inputs.dev_artifact_id == ''
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 python/tools/development_feed.py --restore "$RUNNER_TEMP/dev"
+
+      - name: Assemble homepage, USB installer and OTA feeds
+        env:
+          TAG: ${{ steps.stable.outputs.tag }}
+        run: |
+          package=$(npm pack --silent --ignore-scripts esp-web-tools@10.5.2 --pack-destination "$RUNNER_TEMP")
+          tar -xzf "$RUNNER_TEMP/$package" -C "$RUNNER_TEMP"
+          python3 -m venv "$RUNNER_TEMP/pages-venv"
+          "$RUNNER_TEMP/pages-venv/bin/pip" install markdown-it-py==3.0.0
+          "$RUNNER_TEMP/pages-venv/bin/python" python/tools/build_pages.py \
+            --release-dir "$RUNNER_TEMP/release" --tag "$TAG" \
+            --dev-dir "$RUNNER_TEMP/dev" \
+            --esp-web-tools "$RUNNER_TEMP/package" --output _site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

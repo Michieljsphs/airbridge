@@ -1,5 +1,7 @@
 #pragma once
 #include <Arduino.h>
+#include <new>
+#include "memory_manager.h"
 #include "board.h"
 #include "wireguard_config.h"
 
@@ -68,6 +70,15 @@ struct AirBridgeConfig {
     String      smb_user;
     String      smb_password;
 
+    bool        nfs_enabled;
+    bool        nfs_auto_after_therapy;
+    bool        nfs_daily_verify;
+    String      nfs_host;
+    String      nfs_export;
+    String      nfs_dir;
+    uint32_t    nfs_uid;
+    uint32_t    nfs_gid;
+
     bool        sleephq_enabled;
     bool        sleephq_auto_after_therapy;
     String      sleephq_client_id;
@@ -76,11 +87,25 @@ struct AirBridgeConfig {
     String      sleephq_device_id;
     String      sleephq_oximetry_source;
     bool        sleephq_prefer_bin;
+
+    bool        aerivue_enabled;
+    bool        aerivue_auto_after_therapy;
+    String      aerivue_key;
+    String      aerivue_oximetry_source;
+    bool        aerivue_prefer_bin;
+
+    bool        breathingroom_enabled;
+    bool        breathingroom_auto_after_therapy;
+    String      breathingroom_token;
+    String      breathingroom_oximetry_source;
+    bool        breathingroom_prefer_bin;
 };
 
 namespace Config {
+    constexpr size_t ImportKeyMax = 192;
     enum class Section : uint8_t {
-        All, Network, Access, Time, Oximetry, Uart, Smb, SleepHq, Updates, Logging, Vpn, Count
+        All, Network, Access, Time, Oximetry, Uart, Smb, SleepHq, Nfs, Updates, Logging, Vpn, Aerivue,
+        BreathingRoom, Count
     };
 
     void init();
@@ -101,6 +126,32 @@ namespace Config {
     bool is_sensitive(const char *key);
     bool get_value(const char *key, String &out);
     bool set_value(const char *key, const char *value);
+
+    // A standalone section starts at its defaults and never publishes changes.
+    class SectionDraft {
+    public:
+        explicit SectionDraft(Section section);
+        bool set_value(const char *key, const char *value);
+        // The destination selects its one login secret under Config::Guard.
+        // An explicitly empty value also takes precedence over the saved one.
+        bool inherit_secret(const AirBridgeConfig &saved, String AirBridgeConfig::*field) {
+            if (!field || secret_supplied_) return true;
+            auto &target = values_.*field;
+            target = saved.*field;
+            return target == saved.*field;
+        }
+        const AirBridgeConfig &values() const { return values_; }
+        const Section section;
+
+        static void *operator new(size_t size, const std::nothrow_t &) noexcept {
+            return aircannect::Memory::alloc_large(size, false);
+        }
+        static void operator delete(void *ptr) noexcept { aircannect::Memory::free(ptr); }
+
+    private:
+        bool secret_supplied_ = false;
+        AirBridgeConfig values_{};
+    };
 
     class Guard {
     public:
@@ -137,6 +188,7 @@ namespace Config {
     typedef void (*kv_visitor_fn)(const char *key, const String &val,
                                   bool sensitive, void *ctx);
     bool parse_section(const char *name, Section &out);
+    const char *section_label(Section section);
     void foreach_kv(kv_visitor_fn fn, void *ctx, Section section = Section::All);
 
     bool add_network(const char *ssid, const char *pass);

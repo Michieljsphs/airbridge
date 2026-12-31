@@ -73,6 +73,13 @@ struct RecordingRow {
     uint8_t content_crc_le[4], crc_valid;
     bool same_content(const RecordingRow &b) const;
 };
+struct PathKey {
+    uint32_t folder_date;
+    char source[33], filename[41];
+    uint8_t reserved[2];
+    void restore(RecordingRow &row) const;
+};
+PathKey path_key(const RecordingRow &row);
 struct MonthEntry {
     Ref month;
     uint32_t occupied_days;
@@ -218,12 +225,41 @@ static_assert(sizeof(Interval) == 104);
 class UtcIndex {
 public:
     using Lookup = RecordingIndex::Lookup;
-    using Trail = RecordingIndex::Ancestors<7>;
-    struct Cursor { Trail trail; Ref page{}, root{}; unsigned slot = 0; bool ended = false, reload = false; };
+    static constexpr unsigned Levels = 7;
+    struct Position {
+        int64_t previous_end = INT64_MIN, next_start = INT64_MAX;
+        Ref page{}, root{};
+    };
+    struct Cursor : Position {
+        // Keep the fences within the existing cursor budget by packing the
+        // resume slots separately from the page references.
+        Ref parents[Levels]{};
+        uint8_t slots[Levels]{}, depth = 0, slot = 0;
+        bool fresh = true, ended = false, reload = false, leaf = false;
+
+        // Start another interval, even after an early match. Set reload
+        // if the scratch page was released between calls.
+        void restart() { fresh = true; ended = false; }
+        Position saved_leaf() const {
+            if (leaf) return *this;
+            return {};
+        }
+        void resume_leaf(const Position &saved, bool resident) {
+            *this = Cursor{saved};
+            leaf = page.generation != 0;
+            reload = !resident;
+        }
+    };
+    static_assert(sizeof(Cursor) <= 112);
+    struct Reader {
+        int fd;
+        int (*open)(void *) = nullptr;
+        void *context = nullptr;
+    };
     UtcIndex(Page &page, Page &split) : page_(page), split_(split) {}
     bool update(int fd, uint32_t generation, Ref &head, const Interval &value, bool remove);
-    // Set reload after releasing the scratch page between calls.
-    static Lookup next(int fd, Ref head, int64_t start, int64_t end, Cursor &cursor, Page &page, Interval &out);
+    // The caller closes reader.fd if a page read opened it.
+    static Lookup next(Reader &reader, Ref head, int64_t start, int64_t end, Cursor &cursor, Page &page, Interval &out);
 private:
     Page &page_, &split_;
 };

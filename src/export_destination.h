@@ -4,10 +4,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
+#include <string_view>
 
 namespace ExportSync {
 
-enum class Engine : uint8_t { Smb, SleepHq, Count };
+enum class Engine : uint8_t { Smb, SleepHq, Nfs, Aerivue, BreathingRoom, Count };
 enum class LegacyReceipts : uint8_t { None, FileMarkers, ImportJournals };
 
 // The three-character prefixes are persistent. Changing registration order
@@ -19,17 +21,27 @@ struct DestinationKey {
     bool therapy_dates = false;
     LegacyReceipts legacy = LegacyReceipts::None;
     bool catalog = prefix[0] != 0;
+    const char *log_tag = name;
 };
 
 inline constexpr DestinationKey destination_keys[] = {
     {Engine::Smb, "SMB", "smb", false, LegacyReceipts::FileMarkers},
     {Engine::SleepHq, "SLEEPHQ", "shq", true, LegacyReceipts::ImportJournals},
+    {Engine::Nfs, "NFS", "nfs"},
+    {Engine::Aerivue, "AERIVUE", "aer"},
+    {Engine::BreathingRoom, "BREATHINGROOM", "brr", false, LegacyReceipts::None, true, "BR"},
 };
 
 static_assert([] {
     if (sizeof(destination_keys) / sizeof(*destination_keys) != unsigned(Engine::Count)) return false;
     for (const auto &key : destination_keys) {
         if (&destination_keys[unsigned(key.id)] != &key) return false;
+        // Leave space for the full message and newline in the local log buffer.
+        if (!key.log_tag[0] || std::string_view(key.log_tag).size() > 8) return false;
+        for (const auto &prior : destination_keys) {
+            if (prior.id == key.id) break;
+            if (std::string_view(prior.log_tag) == key.log_tag) return false;
+        }
         if (!key.prefix[0]) {
             if (key.legacy != LegacyReceipts::None) return false;
             continue;
@@ -44,7 +56,7 @@ static_assert([] {
         }
     }
     return true;
-}(), "Register destinations in Engine order with unique optional receipt prefixes");
+}(), "Register destinations in Engine order with unique log tags and optional receipt prefixes");
 
 // Only catalog participants need a column for every session. Positions
 // are private to RAM. An account on the card is always addressed by prefix.
@@ -57,7 +69,7 @@ struct ReceiptColumns {
             if (key.catalog) positions[unsigned(key.id)] = count++;
     }
 
-    unsigned operator[](Engine id) const {
+    constexpr unsigned operator[](Engine id) const {
         assert(id < Engine::Count && destination_keys[unsigned(id)].catalog);
         return positions[unsigned(id)];
     }
@@ -79,7 +91,7 @@ inline bool account_directory(Engine id, uint32_t hash, char *out, size_t capaci
 
 inline const DestinationKey *account_key(const char *name) {
     for (const auto &key : destination_keys)
-        if (key.prefix[0] && !strncmp(name, key.prefix, 3) && name[3] == '_') return &key;
+        if (key.prefix[0] && !strncasecmp(name, key.prefix, 3) && name[3] == '_') return &key;
     return nullptr;
 }
 

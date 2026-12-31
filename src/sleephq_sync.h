@@ -50,6 +50,8 @@ using StorageAccessCallback = bool (*)(void *context, bool acquire);
 struct BacklogChanges {
     bool day_confirmed;
     bool other_entries;
+    // Unconfirmed members of the uploading and processing imports.
+    struct { char date[9]; uint32_t days; } recheck[2]{};
 };
 
 bool configured(const Config &config);
@@ -85,6 +87,7 @@ public:
     // Only the export worker calls this, including multipart source reads.
     bool storage_access(bool acquire, bool detail = false);
     bool resume_reply(SdStorage::Session &storage, Progress &progress, char *error, size_t error_size);
+    bool access_confirmed() const { return client_.access_confirmed(); }
     bool take_client_step() { return client_.take_next_step(); }
     bool upload_active() const { return client_.upload_active(); }
     bool confirming() const;
@@ -150,7 +153,7 @@ private:
         uint32_t id = 0, deadline = 0;
         char prior[sizeof(aircannect::SleepHqImportInfo::processed_at)]{};
         bool failed = false, found = false;
-        aircannect::SleepHqUploadResult ack{};
+        aircannect::ExportUploadResult ack{};
         uint32_t page = 0;
         SleepHqOximetry::Journal destination{};
         std::string journal;

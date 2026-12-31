@@ -2,6 +2,7 @@
 #if AB_STORAGE_HAS_SDCARD
 #include "report_artifact_builder.h"
 #include "crc.h"
+#include "edf_session_name.h"
 #include "debug_log.h"
 #include "hex_util.h"
 #include "memory_manager.h"
@@ -95,8 +96,7 @@ bool row_identity(const char *prefix, bool document, DayRecord &row) {
         (!name[used] || !strcmp(name + used, ".refused"))) {
         row.tag = DayRecord::Period; row.clock = period; return true;
     }
-    if (length < 15 || strspn(name, "0123456789") != 8 || name[8] != '_' ||
-        strspn(name + 9, "0123456789") != 6) return document;
+    if (!EdfSessionName::has_prefix({name, length})) return document;
     for (unsigned i = 0; i < 8; ++i) row.date = row.date * 10 + name[i] - '0';
     for (unsigned i = 9; i < 15; ++i) row.clock = row.clock * 10 + name[i] - '0';
     const char *tail = name + 15;
@@ -162,13 +162,29 @@ std::atomic_flag download_in_use = ATOMIC_FLAG_INIT;
 }  // namespace
 void DayTables::discard() { bank_writes.fetch_add(2); }
 DayTables::~DayTables() { clear(); }
-void DayTables::clear() {
-    if (state) { state->~State(); aircannect::Memory::free(state); state = nullptr; }
+void DayTables::take(DayTables &from, const char *prefix) {
+    auto *rows = from.state.exchange(nullptr);
+    if (!rows) return;
+    if (prefix && rows->day != table_day(prefix)) {
+        from.state.store(rows);
+        return;
+    }
+    // A cached absence or unfinished scan is local to the original job.
+    for (auto &slot : rows->slots)
+        if (!slot.complete || slot.bank.state != Lookup::Ready) slot.clear();
+    clear();
+    state.store(rows);
+}
+bool DayTables::clear() {
+    auto *rows = state.exchange(nullptr);
+    if (!rows) return false;
+    rows->~State();
+    aircannect::Memory::free(rows);
+    return true;
 }
 bool DayTables::reclaim_downloads() {
     if (download_in_use.test_and_set()) return false;
-    const bool reclaimed = downloads.state != nullptr;
-    downloads.clear();
+    const bool reclaimed = downloads.clear();
     download_in_use.clear();
     return reclaimed;
 }
@@ -184,7 +200,7 @@ DayTables::Scope::Scope(DayTables *tables, const char *download_prefix) : previo
         if (void *memory = aircannect::Memory::alloc_large(sizeof(State), false))
             tables->state = new (memory) State;
     }
-    active_tables = tables ? tables->state : nullptr;
+    active_tables = tables ? tables->state.load() : nullptr;
     if (!active_tables) return;
     auto &s = *active_tables;
     const auto card = SdStorage::card_epoch();
@@ -385,7 +401,8 @@ Lookup day_records(const SdStorage::Session &session, const char *prefix, DayVis
                 (work.banks[0].state == Lookup::Invalid && !work.banks[0].torn) ||
                 (work.banks[1].state == Lookup::Invalid && !work.banks[1].torn)) return Lookup::Invalid;
         }
-        const auto state = work.walk(session, prefix, work.walk_phase < 2 ? nullptr : visitor, context, block, cancelled, *scratch.io, BankBuffer::capacity);
+        const auto state = work.walk(session, prefix, work.walk_phase < 2 ? nullptr : visitor,
+            context, block, cancelled, *scratch.io, BankBuffer::capacity, true);
         if (state != Lookup::Missing) return state;
     }
 }
@@ -407,14 +424,17 @@ bool day_prune(const SdStorage::Session &session, const char *prefix, DayVisitor
         if (!memory) return false;
         resume->work = new (memory) DayPrune::Work;
     }
+    auto &work = resume ? *resume->work : local;
+    // Only the cursor survives a yield. Both handles belong to this SD grant.
+    DayPrune::Work::Output output;
     for (;;) {
-        auto &work = resume ? *resume->work : local;
         const auto phase = work.phase;
         const auto walk_phase = work.walk_phase;
         const bool validated_header = work.validated_header;
         const uint32_t offset = work.offset, written = work.written, count = work.count;
         const int source = work.source;
-        if (work.step(session, prefix, keep, context, block, *scratch.io, BankBuffer::capacity, cancelled)) return true;
+        if (work.step<true>(session, prefix, keep, context, block, *scratch.io,
+                BankBuffer::capacity, cancelled, nullptr, output)) return true;
         if ((cancelled && cancelled(context)) ||
             (phase == work.phase && walk_phase == work.walk_phase && validated_header == work.validated_header &&
              offset == work.offset && written == work.written &&

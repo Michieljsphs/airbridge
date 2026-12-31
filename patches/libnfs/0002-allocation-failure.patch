@@ -1,0 +1,24 @@
+--- a/lib/libnfs-zdr.c
++++ b/lib/libnfs-zdr.c
+@@ -866,6 +866,10 @@
+ 	auth->ah_cred.oa_flavor = AUTH_UNIX;
+ 	auth->ah_cred.oa_length = size;
+ 	auth->ah_cred.oa_base = calloc(1, size);
++	if (auth->ah_cred.oa_base == NULL) {
++		free(auth);
++		return NULL;
++	}
+ 
+ 	buf = (uint32_t *)(void *)auth->ah_cred.oa_base;
+ 	idx = 0;
+--- a/lib/libnfs.c
++++ b/lib/libnfs.c
+@@ -1411,4 +1411,8 @@
+ 	}
+ 	data->server       = strdup(server);
++	if (data->server == NULL) {
++		free(data);
++		return -1;
++	}
+ 	data->program      = program;
+ 	data->version      = version;
