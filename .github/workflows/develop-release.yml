@@ -1,0 +1,90 @@
+name: Develop release
+run-name: develop release for ${{ github.sha }}
+
+# Every push to develop builds the firmware and publishes a release named
+# v<latest upstream release>-dev.N. N counts up for each build on top of the
+# same upstream version and starts again at 1 when upstream publishes a new one.
+
+on:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Builds run one at a time so that N never repeats.
+concurrency:
+  group: develop-release
+  queue: max
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out develop
+        uses: actions/checkout@v6
+        with:
+          ref: develop
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Choose the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: m-kozlowski/airbridge
+        run: |
+          latest=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          if [[ ! "$latest" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            echo "Upstream release tag '$latest' is not vX.Y.Z" >&2
+            exit 1
+          fi
+          base="v${BASH_REMATCH[1]}"
+          last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 \
+                   --json tagName --jq '.[].tagName' \
+                 | sed -n "s/^${base//./\\.}-dev\\.\\([0-9][0-9]*\\)\$/\\1/p" \
+                 | sort -n | tail -n 1)
+          next=$(( ${last:-0} + 1 ))
+          version="$base-dev.$next"
+          previous=""
+          if [[ -n "$last" ]]; then
+            previous=$(git rev-parse -q --verify "refs/tags/$base-dev.$last^{commit}" || true)
+          fi
+          {
+            echo "version=$version"
+            echo "previous=$previous"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $version"
+
+      - name: Build firmware artifacts
+        uses: ./.github/actions/build-firmware
+        with:
+          save-cache: 'true'
+          dev-version: ${{ steps.version.outputs.version }}
+        env:
+          PAGES_BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          range="HEAD"
+          [[ -n "$PREVIOUS" ]] && range="$PREVIOUS..HEAD"
+          {
+            echo "Development build of develop at $(git rev-parse --short HEAD)."
+            echo
+            echo "Commits since the previous development build:"
+            echo
+            git log --no-merges --format='- %s (%h)' -n 50 "$range"
+          } > "dist/airbridge-$VERSION-RELEASE_NOTES.md"
+          gh release create "$VERSION" dist/*.* \
+            --target "$GITHUB_SHA" \
+            --latest \
+            --title "$VERSION" \
+            --notes-file "dist/airbridge-$VERSION-RELEASE_NOTES.md"
